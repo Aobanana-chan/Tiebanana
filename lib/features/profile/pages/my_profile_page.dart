@@ -59,6 +59,7 @@ class _UserPageState extends State<UserPage> {
   final TiebananaRefreshController _refreshIndicator =
       TiebananaRefreshController();
   final ValueNotifier<int> _workbenchRefresh = ValueNotifier<int>(0);
+  _ProfileSection _desktopSection = _ProfileSection.theme;
 
   @override
   void initState() {
@@ -180,6 +181,12 @@ class _UserPageState extends State<UserPage> {
                         user: user,
                         displayName: _displayName(user),
                         width: width,
+                        section: _desktopSection,
+                        onSectionChanged: (_ProfileSection next) {
+                          if (_desktopSection != next) {
+                            setState(() => _desktopSection = next);
+                          }
+                        },
                         refreshSignal: _workbenchRefresh,
                       ),
                     );
@@ -246,12 +253,16 @@ class _DesktopProfileWorkbench extends StatefulWidget {
     required this.user,
     required this.displayName,
     required this.width,
+    required this.section,
+    required this.onSectionChanged,
     this.refreshSignal,
   });
 
   final TiebaUserProfile user;
   final String displayName;
   final double width;
+  final _ProfileSection section;
+  final ValueChanged<_ProfileSection> onSectionChanged;
   final Listenable? refreshSignal;
 
   @override
@@ -260,8 +271,9 @@ class _DesktopProfileWorkbench extends StatefulWidget {
 }
 
 class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
-  _ProfileSection _section = _ProfileSection.theme;
   late double _fontSize;
+  final GlobalKey<PopupMenuButtonState<int>> _pictureModeMenuKey =
+      GlobalKey<PopupMenuButtonState<int>>();
 
   int? _imageCacheBytes;
   int? _logBytes;
@@ -388,6 +400,31 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
     Global.saveProfile();
   }
 
+  Future<void> _openImageCache() async {
+    await Navigator.of(context).push(appPageRoute<void>(
+      builder: (_) => const ImageCachePage(),
+    ));
+    if (mounted) {
+      try {
+        final int bytes = await ImageCacheManager.shared.sizeBytes();
+        if (mounted) setState(() => _imageCacheBytes = bytes);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _openDiagnostics() async {
+    await Navigator.of(context).push(appPageRoute<void>(
+      settings: const RouteSettings(name: '/diagnostics'),
+      builder: (_) => const DiagnosticsPage(),
+    ));
+    if (mounted) {
+      try {
+        final int logBytes = await AppLog.shared.sizeBytes();
+        if (mounted) setState(() => _logBytes = logBytes);
+      } catch (_) {}
+    }
+  }
+
   String _fontLabel(double size) {
     if (size <= 13) return '紧凑';
     if (size <= 16) return '标准';
@@ -422,7 +459,7 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
           children: <Widget>[
             const DesktopPageHeader(
               title: '我的空间',
-              subtitle: '个人资料卡顶置通栏，左侧固定导航，右侧展开详情',
+              subtitle: '个人资料、收藏历史与偏好设置',
             ),
             UserCard(
               concernNum: user.concernNum,
@@ -476,39 +513,39 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           _MenuRow(
-            icon: Icons.bookmark_border_rounded,
-            label: '我的收藏',
-            badge: storeBadge,
-            selected: _section == _ProfileSection.store,
-            onTap: () => setState(() => _section = _ProfileSection.store),
-          ),
-          _MenuRow(
-            icon: Icons.history_rounded,
-            label: '浏览历史',
-            badge: historyBadge,
-            selected: _section == _ProfileSection.history,
-            onTap: () => setState(() => _section = _ProfileSection.history),
-          ),
-          _MenuRow(
             icon: Icons.palette_outlined,
             label: '外观与主题',
-            selected: _section == _ProfileSection.theme,
+            selected: widget.section == _ProfileSection.theme,
             showChevron: true,
-            onTap: () => setState(() => _section = _ProfileSection.theme),
+            onTap: () => widget.onSectionChanged(_ProfileSection.theme),
           ),
           _MenuRow(
             icon: Icons.tune_rounded,
             label: '阅读与通用',
-            selected: _section == _ProfileSection.general,
+            selected: widget.section == _ProfileSection.general,
             showChevron: true,
-            onTap: () => setState(() => _section = _ProfileSection.general),
+            onTap: () => widget.onSectionChanged(_ProfileSection.general),
           ),
           _MenuRow(
             icon: Icons.storage_outlined,
             label: '存储与诊断',
             badge: cacheText,
-            selected: _section == _ProfileSection.storage,
-            onTap: () => setState(() => _section = _ProfileSection.storage),
+            selected: widget.section == _ProfileSection.storage,
+            onTap: () => widget.onSectionChanged(_ProfileSection.storage),
+          ),
+          _MenuRow(
+            icon: Icons.bookmark_border_rounded,
+            label: '我的收藏',
+            badge: storeBadge,
+            selected: widget.section == _ProfileSection.store,
+            onTap: () => widget.onSectionChanged(_ProfileSection.store),
+          ),
+          _MenuRow(
+            icon: Icons.history_rounded,
+            label: '浏览历史',
+            badge: historyBadge,
+            selected: widget.section == _ProfileSection.history,
+            onTap: () => widget.onSectionChanged(_ProfileSection.history),
           ),
           const SizedBox(height: 8),
           Padding(
@@ -537,16 +574,6 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
     final List<({_ProfileSection sec, IconData icon, String label})> items =
         <({_ProfileSection sec, IconData icon, String label})>[
       (
-        sec: _ProfileSection.store,
-        icon: Icons.bookmark_border_rounded,
-        label: '我的收藏'
-      ),
-      (
-        sec: _ProfileSection.history,
-        icon: Icons.history_rounded,
-        label: '浏览历史'
-      ),
-      (
         sec: _ProfileSection.theme,
         icon: Icons.palette_outlined,
         label: '外观与主题'
@@ -556,6 +583,16 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         sec: _ProfileSection.storage,
         icon: Icons.storage_outlined,
         label: '存储与诊断'
+      ),
+      (
+        sec: _ProfileSection.store,
+        icon: Icons.bookmark_border_rounded,
+        label: '我的收藏'
+      ),
+      (
+        sec: _ProfileSection.history,
+        icon: Icons.history_rounded,
+        label: '浏览历史'
       ),
     ];
     return DesktopPanel(
@@ -568,8 +605,8 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
               _HorizontalMenuPill(
                 icon: item.icon,
                 label: item.label,
-                selected: _section == item.sec,
-                onTap: () => setState(() => _section = item.sec),
+                selected: widget.section == item.sec,
+                onTap: () => widget.onSectionChanged(item.sec),
               ),
               const SizedBox(width: 4),
             ],
@@ -596,7 +633,7 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
   Widget _buildActivePanel(BuildContext context, TiebananaTokens tokens) {
     return DesktopPanel(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      child: switch (_section) {
+      child: switch (widget.section) {
         _ProfileSection.theme => _buildThemePanel(context, tokens),
         _ProfileSection.general => _buildGeneralPanel(context, tokens),
         _ProfileSection.store => _buildStorePanel(context, tokens),
@@ -610,7 +647,7 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
     BuildContext context,
     TiebananaTokens tokens, {
     required String title,
-    required String subtitle,
+    String? subtitle,
     Widget? trailing,
   }) {
     return Padding(
@@ -632,13 +669,14 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
                         color: tokens.textPrimary,
                       ),
                 ),
-                Text(
-                  subtitle,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: 10.5,
-                        color: tokens.textTertiary,
-                      ),
-                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.textTertiary,
+                        ),
+                  ),
               ],
             ),
           ),
@@ -660,7 +698,7 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
           context,
           tokens,
           title: '外观与主题',
-          subtitle: '选择会立即应用并落盘，不需要保存',
+          subtitle: '更改即时生效',
         ),
         // 浅色 / 深色 / 跟随系统分段开关
         Align(
@@ -916,12 +954,12 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
           context,
           tokens,
           title: '阅读与通用',
-          subtitle: '全部来自 defaultAPPSetting',
         ),
         _SettingItemRow(
           title: '图片浏览模式',
-          subtitle: '对应 pictureLoadSetting（0–3），当前：${_pictureModes[modeIndex]}',
+          onTap: () => _pictureModeMenuKey.currentState?.showButtonMenu(),
           trailing: PopupMenuButton<int>(
+            key: _pictureModeMenuKey,
             initialValue: modeIndex,
             onSelected: (int mode) =>
                 _commitSetting(() => setting.pictureLoadSetting = mode),
@@ -929,54 +967,21 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
               for (int i = 0; i < _pictureModes.length; i++)
                 PopupMenuItem<int>(value: i, child: Text(_pictureModes[i])),
             ],
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: tokens.fill,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: tokens.line),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    _pictureModes[modeIndex],
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          fontSize: 11,
-                          color: tokens.textPrimary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(Icons.expand_more_rounded,
-                      size: 14, color: tokens.textSecondary),
-                ],
-              ),
+            child: _SettingActionPill(
+              label: _pictureModes[modeIndex],
+              icon: Icons.expand_more_rounded,
             ),
           ),
           showTopBorder: false,
         ),
         _SettingItemRow(
           title: '小尾巴',
-          subtitle: tail.isEmpty ? '未设置小尾巴 · 点击右侧编辑' : '$tail · 发帖时附带',
+          subtitle: tail.isEmpty ? '未设置小尾巴 · 点击编辑' : '$tail · 发帖时附带',
+          onTap: () => _editDesktopPostTail(context, setting),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              OutlinedButton(
-                onPressed: () => _editDesktopPostTail(context, setting),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: tokens.textSecondary,
-                  side: BorderSide(color: tokens.line),
-                  minimumSize: const Size(0, 28),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  textStyle: const TextStyle(
-                      fontSize: 11, fontWeight: FontWeight.w600),
-                ),
-                child: const Text('编辑'),
-              ),
+              const _SettingActionPill(label: '编辑'),
               const SizedBox(width: 8),
               SettingSwitch(
                 value: (setting.usePostTail ?? false) && tail.isNotEmpty,
@@ -990,6 +995,9 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         _SettingItemRow(
           title: '自动签到',
           subtitle: '打开应用后自动签到已关注的吧',
+          onTap: () => _commitSetting(
+            () => setting.signAllsinceOpen = !(setting.signAllsinceOpen ?? true),
+          ),
           trailing: SettingSwitch(
             value: setting.signAllsinceOpen ?? true,
             onChanged: (bool v) =>
@@ -999,6 +1007,10 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         _SettingItemRow(
           title: '发帖 / 回帖风险提醒',
           subtitle: '打开编辑界面时提示第三方客户端风险',
+          onTap: () => _commitSetting(
+            () => setting.showPostingRiskWarning =
+                !setting.showPostingRiskWarning,
+          ),
           trailing: SettingSwitch(
             value: setting.showPostingRiskWarning,
             onChanged: (bool v) =>
@@ -1007,36 +1019,19 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         ),
         _SettingItemRow(
           title: '首页历史记录数量',
-          subtitle: '1–50 条，默认 15 条',
-          trailing: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => _pickDesktopHistoryCount(context, provider),
-            child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: tokens.fill,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: tokens.line),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                '${provider.homeHistoryMaxCount} 条',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.textPrimary,
-                  fontFeatures: const <FontFeature>[
-                    FontFeature.tabularFigures(),
-                  ],
-                ),
-              ),
-            ),
+          onTap: () => _pickDesktopHistoryCount(context, provider),
+          trailing: _SettingActionPill(
+            label: '${provider.homeHistoryMaxCount} 条',
+            icon: Icons.chevron_right_rounded,
+            tabularFigures: true,
           ),
         ),
         _SettingItemRow(
           title: '长期缓存收藏贴',
           subtitle: '收藏贴保留到取消收藏为止',
+          onTap: () => _commitSetting(
+            () => setting.markedCache = !(setting.markedCache ?? true),
+          ),
           trailing: SettingSwitch(
             value: setting.markedCache ?? true,
             onChanged: (bool v) =>
@@ -1045,7 +1040,8 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         ),
         _SettingItemRow(
           title: '自动检查更新',
-          subtitle: '手动检查入口位于「关于」',
+          onTap: () => provider.checkUpdateAutomatically =
+              !provider.checkUpdateAutomatically,
           trailing: SettingSwitch(
             value: provider.checkUpdateAutomatically,
             onChanged: (bool v) => provider.checkUpdateAutomatically = v,
@@ -1054,6 +1050,10 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
         _SettingItemRow(
           title: '使用内置浏览器',
           subtitle: '外部链接优先在应用内打开',
+          onTap: () => _commitSetting(
+            () =>
+                setting.useBuildinBrowser = !(setting.useBuildinBrowser ?? true),
+          ),
           trailing: SettingSwitch(
             value: setting.useBuildinBrowser ?? true,
             onChanged: (bool v) =>
@@ -1068,86 +1068,19 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
     BuildContext context,
     APPSetting setting,
   ) async {
-    final TextEditingController ctrl =
-        TextEditingController(text: setting.postTail ?? '');
-    bool enabled = setting.usePostTail ?? false;
-    final bool? saved = await showAdaptivePanel<bool>(
+    final ({String text, bool enabled})? result =
+        await showAdaptivePanel<({String text, bool enabled})>(
       context: context,
       maxWidth: 420,
-      builder: (BuildContext dialogContext) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setLocal) {
-            final TiebananaTokens tokens = TiebananaTokens.of(ctx);
-            final bool hasText = ctrl.text.trim().isNotEmpty;
-            return Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Text(
-                    '我的小尾巴',
-                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ctrl,
-                    minLines: 3,
-                    maxLines: 5,
-                    autofocus: true,
-                    onChanged: (_) => setLocal(() {}),
-                    decoration: InputDecoration(
-                      hintText: '输入发帖小尾巴',
-                      filled: true,
-                      fillColor: tokens.fill,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: <Widget>[
-                      const Expanded(child: Text('发帖时带上小尾巴')),
-                      SettingSwitch(
-                        value: enabled && hasText,
-                        onChanged: hasText
-                            ? (bool v) => setLocal(() => enabled = v)
-                            : null,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: <Widget>[
-                      TextButton(
-                        onPressed: () => Navigator.pop(dialogContext, false),
-                        child: const Text('取消'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(dialogContext, true),
-                        child: const Text('保存'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
+      builder: (BuildContext dialogContext) => _DesktopPostTailDialog(
+        initialText: setting.postTail ?? '',
+        initialEnabled: setting.usePostTail ?? false,
+      ),
     );
-    final String text = ctrl.text.trim();
-    ctrl.dispose();
-    if (saved == true && mounted) {
+    if (result != null && mounted) {
       _commitSetting(() {
-        setting.postTail = text.isEmpty ? null : text;
-        setting.usePostTail = enabled && text.isNotEmpty;
+        setting.postTail = result.text.isEmpty ? null : result.text;
+        setting.usePostTail = result.enabled && result.text.isNotEmpty;
       });
     }
   }
@@ -1361,105 +1294,47 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
           context,
           tokens,
           title: '存储与诊断',
-          subtitle: '缓存清理、日志导出与版本信息',
+          subtitle: '缓存清理、日志导出与服务入口',
         ),
         _SettingItemRow(
           title: '图片缓存',
           subtitle: '当前占用：$imageCacheText',
           showTopBorder: false,
-          trailing: OutlinedButton(
-            onPressed: () async {
-              await Navigator.of(context).push(appPageRoute<void>(
-                builder: (_) => const ImageCachePage(),
-              ));
-              if (mounted) {
-                try {
-                  final int bytes = await ImageCacheManager.shared.sizeBytes();
-                  if (mounted) setState(() => _imageCacheBytes = bytes);
-                } catch (_) {}
-              }
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: tokens.textSecondary,
-              side: BorderSide(color: tokens.line),
-              minimumSize: const Size(0, 28),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-              textStyle:
-                  const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
-            child: const Text('管理缓存'),
+          onTap: _openImageCache,
+          trailing: const _SettingActionPill(
+            label: '管理缓存',
+            icon: Icons.chevron_right_rounded,
           ),
         ),
         _SettingItemRow(
           title: '日志与诊断',
           subtitle: '导出本地日志，帮助定位问题（占用 $logText）',
-          trailing: OutlinedButton(
-            onPressed: () async {
-              await Navigator.of(context).push(appPageRoute<void>(
-                settings: const RouteSettings(name: '/diagnostics'),
-                builder: (_) => const DiagnosticsPage(),
-              ));
-              if (mounted) {
-                try {
-                  final int logBytes = await AppLog.shared.sizeBytes();
-                  if (mounted) setState(() => _logBytes = logBytes);
-                } catch (_) {}
-              }
-            },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: tokens.textSecondary,
-              side: BorderSide(color: tokens.line),
-              minimumSize: const Size(0, 28),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-              textStyle:
-                  const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
-            child: const Text('打开'),
+          onTap: _openDiagnostics,
+          trailing: const _SettingActionPill(
+            label: '打开',
+            icon: Icons.chevron_right_rounded,
           ),
         ),
         _SettingItemRow(
           title: '服务中心',
           subtitle: '官方帮助与反馈入口',
-          trailing: OutlinedButton(
-            onPressed: () =>
-                Navigator.pushNamed(context, PageRouter.serviceCenter),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: tokens.textSecondary,
-              side: BorderSide(color: tokens.line),
-              minimumSize: const Size(0, 28),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-              textStyle:
-                  const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
-            child: const Text('打开'),
+          onTap: () => Navigator.pushNamed(context, PageRouter.serviceCenter),
+          trailing: const _SettingActionPill(
+            label: '打开',
+            icon: Icons.chevron_right_rounded,
           ),
         ),
         if (Global.tiebaAPI is TiebaReportRecordApi)
           _SettingItemRow(
             title: '举报记录',
             subtitle: '查看已提交举报的受理状态与处理结果',
-            trailing: OutlinedButton(
-              onPressed: () => Navigator.pushNamed(
-                context,
-                PageRouter.reportRecords,
-              ),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: tokens.textSecondary,
-                side: BorderSide(color: tokens.line),
-                minimumSize: const Size(0, 28),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
-                textStyle:
-                    const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-              ),
-              child: const Text('打开'),
+            onTap: () => Navigator.pushNamed(
+              context,
+              PageRouter.reportRecords,
+            ),
+            trailing: const _SettingActionPill(
+              label: '打开',
+              icon: Icons.chevron_right_rounded,
             ),
           ),
       ],
@@ -1732,27 +1607,119 @@ class _SeedChip extends StatelessWidget {
   }
 }
 
+class _DesktopPostTailDialog extends StatefulWidget {
+  const _DesktopPostTailDialog({
+    required this.initialText,
+    required this.initialEnabled,
+  });
+
+  final String initialText;
+  final bool initialEnabled;
+
+  @override
+  State<_DesktopPostTailDialog> createState() => _DesktopPostTailDialogState();
+}
+
+class _DesktopPostTailDialogState extends State<_DesktopPostTailDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialText);
+  late bool _enabled = widget.initialEnabled;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final bool hasText = _ctrl.text.trim().isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            '我的小尾巴',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _ctrl,
+            minLines: 3,
+            maxLines: 5,
+            autofocus: true,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              hintText: '输入发帖小尾巴',
+              filled: true,
+              fillColor: tokens.fill,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: <Widget>[
+              const Expanded(child: Text('发帖时带上小尾巴')),
+              SettingSwitch(
+                value: _enabled && hasText,
+                onChanged: hasText
+                    ? (bool v) => setState(() => _enabled = v)
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: <Widget>[
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('取消'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  (text: _ctrl.text.trim(), enabled: _enabled),
+                ),
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SettingItemRow extends StatelessWidget {
   const _SettingItemRow({
     required this.title,
-    required this.subtitle,
     required this.trailing,
+    this.subtitle,
+    this.onTap,
     this.showTopBorder = true,
   });
 
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final Widget trailing;
+  final VoidCallback? onTap;
   final bool showTopBorder;
 
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: showTopBorder
-          ? BoxDecoration(border: Border(top: BorderSide(color: tokens.line)))
-          : null,
+    final Widget content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
       child: Row(
         children: <Widget>[
           Expanded(
@@ -1767,19 +1734,86 @@ class _SettingItemRow extends StatelessWidget {
                         color: tokens.textPrimary,
                       ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: 10.5,
-                        color: tokens.textTertiary,
-                      ),
-                ),
+                if (subtitle != null) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle!,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.textTertiary,
+                        ),
+                  ),
+                ],
               ],
             ),
           ),
           const SizedBox(width: 12),
           trailing,
+        ],
+      ),
+    );
+
+    return Container(
+      decoration: showTopBorder
+          ? BoxDecoration(border: Border(top: BorderSide(color: tokens.line)))
+          : null,
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: onTap == null
+          ? content
+          : Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                hoverColor: tokens.primary.withValues(alpha: .04),
+                onTap: onTap,
+                child: content,
+              ),
+            ),
+    );
+  }
+}
+
+class _SettingActionPill extends StatelessWidget {
+  const _SettingActionPill({
+    required this.label,
+    this.icon,
+    this.tabularFigures = false,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool tabularFigures;
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    return Container(
+      height: 28,
+      padding: EdgeInsets.only(left: 10, right: icon == null ? 10 : 6),
+      decoration: BoxDecoration(
+        color: tokens.fill,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: tokens.textPrimary,
+              fontFeatures: tabularFigures
+                  ? const <FontFeature>[FontFeature.tabularFigures()]
+                  : null,
+            ),
+          ),
+          if (icon != null) ...<Widget>[
+            const SizedBox(width: 3),
+            Icon(icon, size: 14, color: tokens.textSecondary),
+          ],
         ],
       ),
     );

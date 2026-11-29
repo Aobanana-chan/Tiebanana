@@ -5,8 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tieba_contract/testing.dart';
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
+import 'package:tiebanana/app/navigation/route_names.dart';
 import 'package:tiebanana/core/config/default_config.dart';
 import 'package:tiebanana/features/account/state/user_state.dart';
+import 'package:tiebanana/features/diagnostics/pages/diagnostics_page.dart';
 import 'package:tiebanana/features/forum/state/forum_state.dart';
 import 'package:tiebanana/features/history/data/dao_api.dart';
 import 'package:tiebanana/features/history/data/view_history.dart';
@@ -16,6 +18,7 @@ import 'package:tiebanana/features/home/widgets/forum_tag.dart';
 import 'package:tiebanana/features/message/state/message_reminder.dart';
 import 'package:tiebanana/features/profile/pages/my_profile_page.dart';
 import 'package:tiebanana/features/search/widgets/search_bar.dart';
+import 'package:tiebanana/features/settings/pages/image_cache_page.dart';
 import 'package:tiebanana/features/settings/state/app_settings.dart';
 import 'package:tiebanana/features/splash/splash_tips.dart';
 import 'package:tiebanana/features/thread/data/thread_cache.dart';
@@ -232,6 +235,16 @@ void main() {
     final Offset switchPosTheme = tester.getTopLeft(find.text('切换账号'));
     final Offset logoutPosTheme = tester.getTopLeft(find.text('退出登录'));
 
+    // 「我的收藏」「浏览历史」位于「存储与诊断」下方
+    expect(
+      tester.getTopLeft(find.text('我的收藏')).dy,
+      greaterThan(tester.getTopLeft(find.text('存储与诊断')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('浏览历史')).dy,
+      greaterThan(tester.getTopLeft(find.text('我的收藏')).dy),
+    );
+
     await tester.tap(find.text('阅读与通用'));
     await tester.pump();
     expect(tester.getTopLeft(find.text('切换账号')), switchPosTheme);
@@ -278,6 +291,218 @@ void main() {
     final Rect deleteBtnRect = tester.getRect(find.byTooltip('删除记录').first);
     expect(unhideBtnRect.left, greaterThanOrEqualTo(historyContentRect.right));
     expect(deleteBtnRect.left, greaterThanOrEqualTo(unhideBtnRect.right));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏设置条目支持整行点击直接打开或切换', (
+    WidgetTester tester,
+  ) async {
+    final ThreadCache prevCache = Global.threadCache;
+    final DAOAPI prevDao = Global.daoapi;
+    Global.threadCache = ThreadCache();
+    Global.daoapi = _FakeDao();
+    addTearDown(() {
+      Global.threadCache = prevCache;
+      Global.daoapi = prevDao;
+    });
+
+    Global.setting.postTail = '测试尾巴';
+    Global.setting.usePostTail = false;
+    Global.setting.signAllsinceOpen = true;
+    Global.setting.pictureLoadSetting = 0;
+
+    final List<String> pushedRoutes = <String>[];
+    final FloatingSearchBarController search = FloatingSearchBarController();
+    addTearDown(search.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: <ChangeNotifierProvider<dynamic>>[
+          ChangeNotifierProvider<APPSettingProvider>(
+            create: (_) => APPSettingProvider(),
+          ),
+          ChangeNotifierProvider<User>(
+            create: (_) => User(),
+          ),
+          ChangeNotifierProvider<ForumState>(
+            create: (_) => ForumState(),
+          ),
+        ],
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: TiebananaTheme.light(seedOf('blue'), 16),
+          onGenerateRoute: (RouteSettings settings) {
+            if (settings.name != null) {
+              pushedRoutes.add(settings.name!);
+              return MaterialPageRoute<void>(
+                settings: settings,
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: Text(settings.name!)),
+                  body: Center(child: Text('route:${settings.name}')),
+                ),
+              );
+            }
+            return null;
+          },
+          home: Scaffold(body: UserPage(controller: search)),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // 1) 存储与诊断：点击「日志与诊断」整行可直接打开 DiagnosticsPage
+    await tester.tap(find.text('存储与诊断'));
+    await tester.pump();
+
+    await tester.tap(find.text('日志与诊断'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DiagnosticsPage), findsOneWidget);
+
+    Navigator.of(tester.element(find.byType(DiagnosticsPage))).pop();
+    await tester.pumpAndSettle();
+
+    // 点击「图片缓存」整行可直接打开 ImageCachePage
+    await tester.tap(find.text('图片缓存'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ImageCachePage), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 点击「服务中心」与「举报记录」整行可直接跳转
+    await tester.tap(find.text('服务中心'));
+    await tester.pumpAndSettle();
+    expect(pushedRoutes, contains(PageRouter.serviceCenter));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('举报记录'));
+    await tester.pumpAndSettle();
+    expect(pushedRoutes, contains(PageRouter.reportRecords));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    // 2) 阅读与通用：整行点击打开弹出菜单、编辑小尾巴、历史记录弹窗、切换开关
+    await tester.tap(find.text('阅读与通用'));
+    await tester.pump();
+
+    // 不展示面向开发者的内部实现说明或冗余提示
+    expect(find.textContaining('defaultAPPSetting'), findsNothing);
+    expect(find.textContaining('pictureLoadSetting'), findsNothing);
+    expect(find.text('手动检查入口位于「关于」'), findsNothing);
+    expect(find.textContaining('个人资料卡顶置通栏'), findsNothing);
+
+    // 图片浏览模式：点击整行标题打开菜单并选中项
+    await tester.tap(find.text('图片浏览模式'));
+    await tester.pumpAndSettle();
+    expect(find.text('始终高质量'), findsOneWidget);
+    await tester.tap(find.text('始终高质量'));
+    await tester.pumpAndSettle();
+    expect(Global.setting.pictureLoadSetting, 2);
+
+    // 小尾巴：点击右侧开关仅切换开关，不打开编辑窗
+    final Finder tailSwitch = find.descendant(
+      of: find.ancestor(of: find.text('小尾巴'), matching: find.byType(Row)).first,
+      matching: find.byType(Switch),
+    );
+    await tester.tap(tailSwitch);
+    await tester.pumpAndSettle();
+    expect(Global.setting.usePostTail, isTrue);
+    expect(find.text('我的小尾巴'), findsNothing);
+
+    // 小尾巴：点击条目标题直接打开编辑窗
+    await tester.tap(find.text('小尾巴'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的小尾巴'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 首页历史记录数量：点击条目标题打开弹窗
+    await tester.tap(find.text('首页历史记录数量'));
+    await tester.pumpAndSettle();
+    expect(find.text('可设置 1–50 条，默认 15 条'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 自动签到：点击整行标题直接切换开关，点击开关本身同样只切换一次
+    await tester.tap(find.text('自动签到'));
+    await tester.pump();
+    expect(Global.setting.signAllsinceOpen, isFalse);
+
+    final Finder signSwitch = find.descendant(
+      of: find.ancestor(of: find.text('自动签到'), matching: find.byType(Row)).first,
+      matching: find.byType(Switch),
+    );
+    await tester.tap(signSwitch);
+    await tester.pump();
+    expect(Global.setting.signAllsinceOpen, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('个人与设置页从宽屏切到竖屏再回到宽屏，保留之前选中的页签', (
+    WidgetTester tester,
+  ) async {
+    final ThreadCache prevCache = Global.threadCache;
+    final DAOAPI prevDao = Global.daoapi;
+    Global.threadCache = ThreadCache();
+    Global.daoapi = _FakeDao();
+    addTearDown(() {
+      Global.threadCache = prevCache;
+      Global.daoapi = prevDao;
+    });
+
+    final FloatingSearchBarController search = FloatingSearchBarController();
+    addTearDown(search.dispose);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(_wrapApp(
+      Scaffold(body: UserPage(controller: search)),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // 默认在「外观与主题」，切到「存储与诊断」
+    expect(find.text('实时预览'), findsOneWidget);
+    await tester.tap(find.text('存储与诊断'));
+    await tester.pump();
+    expect(find.text('日志与诊断'), findsOneWidget);
+    expect(find.text('实时预览'), findsNothing);
+
+    // 切到竖屏（窄屏）
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('日志与诊断'), findsNothing);
+
+    // 再切回宽屏，应保留在「存储与诊断」而不是跳回「外观与主题」
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('日志与诊断'), findsOneWidget);
+    expect(find.text('实时预览'), findsNothing);
+
+    // 再切到「阅读与通用」并再次经过竖屏 -> 宽屏
+    await tester.tap(find.text('阅读与通用'));
+    await tester.pump();
+    expect(find.text('自动签到'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('自动签到'), findsOneWidget);
+    expect(find.text('实时预览'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
