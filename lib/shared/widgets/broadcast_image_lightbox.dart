@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:tiebanana/shared/layout/app_breakpoints.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
+import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
 
 /// 吧广播配图预览：窄屏沿用全屏图片浏览，桌面端（`>= 720dp`）弹出居中灯箱，
 /// 支持滚轮/按钮缩放与 `Esc` 关闭，避免强行跳出当前广播上下文。
@@ -145,8 +146,10 @@ class _DesktopBroadcastLightboxState extends State<_DesktopBroadcastLightbox> {
                         _setScale(_scale + delta);
                       }
                     },
-                    child: InteractiveViewer(
-                      transformationController: _transform,
+                    child: RightClickBackRegion(
+                      behavior: RightClickBackBehavior.allowCanvas,
+                      child: InteractiveViewer(
+                        transformationController: _transform,
                       minScale: 1.0,
                       maxScale: 3.0,
                       onInteractionEnd: (_) {
@@ -194,6 +197,7 @@ class _DesktopBroadcastLightboxState extends State<_DesktopBroadcastLightbox> {
                   ),
                 ),
               ),
+            ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),

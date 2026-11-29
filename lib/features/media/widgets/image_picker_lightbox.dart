@@ -7,6 +7,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:tiebanana/features/media/data/local_image_asset.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
+import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
 
 /// 从 [AssetEntity] / [LocalImageAsset] 读取的真实文件元信息。
 class ImageAssetMeta {
@@ -295,33 +296,36 @@ class _ImagePickerLightboxDialogState
                           _setScale(_scale + delta);
                         }
                       },
-                      child: InteractiveViewer(
-                        transformationController: _transform,
-                        minScale: 1.0,
-                        maxScale: 3.0,
-                        child: Center(
-                          child: _file != null
-                              ? Image.file(
-                                  _file!,
-                                  fit: BoxFit.contain,
-                                  gaplessPlayback: true,
-                                  errorBuilder: (_, __, ___) => Icon(
-                                    Icons.broken_image_outlined,
-                                    size: 48,
-                                    color: tokens.onImage,
-                                  ),
-                                )
-                              : _fallbackThumb != null
-                                  ? Image.memory(
-                                      _fallbackThumb!,
-                                      fit: BoxFit.contain,
-                                    )
-                                  : Icon(
-                                      Icons.image_outlined,
+                      child: RightClickBackRegion(
+                        behavior: RightClickBackBehavior.allowCanvas,
+                        child: InteractiveViewer(
+                          transformationController: _transform,
+                          minScale: 1.0,
+                          maxScale: 3.0,
+                          child: Center(
+                            child: _file != null
+                                ? Image.file(
+                                    _file!,
+                                    fit: BoxFit.contain,
+                                    gaplessPlayback: true,
+                                    errorBuilder: (_, __, ___) => Icon(
+                                      Icons.broken_image_outlined,
                                       size: 48,
-                                      color:
-                                          tokens.onImage.withValues(alpha: 0.7),
+                                      color: tokens.onImage,
                                     ),
+                                  )
+                                : _fallbackThumb != null
+                                    ? Image.memory(
+                                        _fallbackThumb!,
+                                        fit: BoxFit.contain,
+                                      )
+                                    : Icon(
+                                        Icons.image_outlined,
+                                        size: 48,
+                                        color: tokens.onImage
+                                            .withValues(alpha: 0.7),
+                                      ),
+                          ),
                         ),
                       ),
                     ),

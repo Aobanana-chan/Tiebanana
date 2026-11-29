@@ -15,6 +15,7 @@ import 'package:tiebanana/shared/media/video_source_url.dart';
 import 'package:tiebanana/shared/theme/tiebanana_palette.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
+import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
 
 /// 控件固定叠在暗色遮罩上，与应用当前的亮暗模式无关。
 Color accentOnBlack() =>
@@ -1008,59 +1009,64 @@ class _VideoPlayerPanelState extends State<VideoPlayerPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final Widget canvas = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleControls,
+      onHorizontalDragStart: _horizontalStart,
+      onHorizontalDragUpdate: _horizontalUpdate,
+      onHorizontalDragEnd: _horizontalEnd,
+      onHorizontalDragCancel: () => setState(() {
+        _dragStartX = null;
+        _dragPosition = null;
+      }),
+      // 内嵌视频不拦截帖子上下滚动。
+      onVerticalDragStart: widget.isFullScreen ? _verticalStart : null,
+      onVerticalDragUpdate: widget.isFullScreen ? _verticalUpdate : null,
+      onVerticalDragEnd: widget.isFullScreen ? (_) => _verticalEnd() : null,
+      onVerticalDragCancel: widget.isFullScreen ? _verticalEnd : null,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_error.isNotEmpty) ...[
+            const ColoredBox(color: Color(0xB3000000)),
+            _errorPanel(),
+          ] else ...[
+            if (!_started || !_playing)
+              const IgnorePointer(
+                child: ColoredBox(color: Color(0x26000000)),
+              ),
+            if (_showCenter) Center(child: _centerButton()),
+            if (_controlsVisible)
+              Positioned(left: 0, right: 0, bottom: 0, child: _bottomBar())
+            else if (_started && _duration > Duration.zero)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(
+                  value: (_position.inMilliseconds / _duration.inMilliseconds)
+                      .clamp(0, 1),
+                  minHeight: 2,
+                  color: accentOnBlack(),
+                  backgroundColor: Colors.white24,
+                ),
+              ),
+            if (_dragPosition != null || _systemValue != null)
+              Center(child: IgnorePointer(child: _feedback())),
+          ],
+        ],
+      ),
+    );
     return DefaultTextStyle(
       style: const TextStyle(color: Colors.white, fontSize: 12),
       child: Material(
         type: MaterialType.transparency,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggleControls,
-          onHorizontalDragStart: _horizontalStart,
-          onHorizontalDragUpdate: _horizontalUpdate,
-          onHorizontalDragEnd: _horizontalEnd,
-          onHorizontalDragCancel: () => setState(() {
-            _dragStartX = null;
-            _dragPosition = null;
-          }),
-          // 内嵌视频不拦截帖子上下滚动。
-          onVerticalDragStart: widget.isFullScreen ? _verticalStart : null,
-          onVerticalDragUpdate: widget.isFullScreen ? _verticalUpdate : null,
-          onVerticalDragEnd: widget.isFullScreen ? (_) => _verticalEnd() : null,
-          onVerticalDragCancel: widget.isFullScreen ? _verticalEnd : null,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_error.isNotEmpty) ...[
-                const ColoredBox(color: Color(0xB3000000)),
-                _errorPanel(),
-              ] else ...[
-                if (!_started || !_playing)
-                  const IgnorePointer(
-                    child: ColoredBox(color: Color(0x26000000)),
-                  ),
-                if (_showCenter) Center(child: _centerButton()),
-                if (_controlsVisible)
-                  Positioned(left: 0, right: 0, bottom: 0, child: _bottomBar())
-                else if (_started && _duration > Duration.zero)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: LinearProgressIndicator(
-                      value:
-                          (_position.inMilliseconds / _duration.inMilliseconds)
-                              .clamp(0, 1),
-                      minHeight: 2,
-                      color: accentOnBlack(),
-                      backgroundColor: Colors.white24,
-                    ),
-                  ),
-                if (_dragPosition != null || _systemValue != null)
-                  Center(child: IgnorePointer(child: _feedback())),
-              ],
-            ],
-          ),
-        ),
+        child: widget.isFullScreen
+            ? RightClickBackRegion(
+                behavior: RightClickBackBehavior.allowCanvas,
+                child: canvas,
+              )
+            : canvas,
       ),
     );
   }

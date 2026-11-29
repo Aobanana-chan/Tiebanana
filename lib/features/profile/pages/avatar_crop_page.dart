@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
+import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
 
 const int _maxInputBytes = 20 * 1024 * 1024;
 const int _maxInputPixels = 24 * 1024 * 1024;
@@ -259,9 +260,11 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
           final side = math.min(constraints.maxWidth, constraints.maxHeight);
           final scale = side / math.min(p.width, p.height) * _zoom;
           return Center(
-              child: SizedBox.square(
-            dimension: side,
-            child: Semantics(
+              child: RightClickBackRegion(
+            behavior: RightClickBackBehavior.block,
+            child: SizedBox.square(
+              dimension: side,
+              child: Semantics(
               label: '头像裁切区域，可拖动和双指缩放',
               image: true,
               child: GestureDetector(
@@ -314,7 +317,7 @@ class _AvatarCropPageState extends State<AvatarCropPage> {
                 ])),
               ),
             ),
-          ));
+          )));
         }),
       )),
       Padding(

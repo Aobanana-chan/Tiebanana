@@ -10,6 +10,7 @@ import 'package:tiebanana/core/platform/platform_capabilities.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_theme.dart';
+import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
 
 // 媒体覆盖层固定黑底，控件使用白色。
 const _ink = Colors.white;
@@ -319,51 +320,54 @@ class _ZoomedImgExplorerState extends State<ZoomedImgExplorer> {
             children: [
               Positioned.fill(
                 child: hasImages
-                    ? ExtendedImageGesturePageView.builder(
-                        controller: _pages,
-                        itemCount: widget.imgUrls.length,
-                        // 放大后由图片处理整个拖动，避免斜向平移时误切页。
-                        shouldAccpetHorizontalOrVerticalDrag: (pointers) =>
-                            pointers.length == 1 && !_currentImageIsZoomed,
-                        onPageChanged: (index) {
-                          setState(() => _current = index);
-                          _revealThumbnail();
-                        },
-                        itemBuilder: (context, index) => HeroMode(
-                          enabled: index == _current,
-                          child: Hero(
-                            tag: _heroTag!,
-                            flightShuttleBuilder: (flightContext, animation,
-                                direction, fromContext, toContext) {
-                              // 回缩沿用浏览中的图片，切页时画面连续。
-                              final hero = (direction == HeroFlightDirection.pop
-                                  ? fromContext.widget
-                                  : toContext.widget) as Hero;
-                              return hero.child;
-                            },
-                            child: _ExplorerImage(
-                              key: ValueKey(index),
-                              gestureKey: _gestures.putIfAbsent(index,
-                                  () => GlobalKey<ExtendedImageGestureState>()),
-                              url: _source(index),
-                              preview: widget.imgUrls[index],
-                              onTap: () => setState(
-                                  () => _controlsVisible = !_controlsVisible),
-                              isOriginal: _source(index) == _original(index),
-                              onLoaded: (url, bytes) {
-                                if (!mounted ||
-                                    (_loaded.containsKey(url) &&
-                                        (bytes == null ||
-                                            _loaded[url] == bytes))) {
-                                  return;
-                                }
-                                setState(() => _loaded[url] = bytes);
+                    ? RightClickBackRegion(
+                        behavior: RightClickBackBehavior.allowCanvas,
+                        child: ExtendedImageGesturePageView.builder(
+                          controller: _pages,
+                          itemCount: widget.imgUrls.length,
+                          // 放大后由图片处理整个拖动，避免斜向平移时误切页。
+                          shouldAccpetHorizontalOrVerticalDrag: (pointers) =>
+                              pointers.length == 1 && !_currentImageIsZoomed,
+                          onPageChanged: (index) {
+                            setState(() => _current = index);
+                            _revealThumbnail();
+                          },
+                          itemBuilder: (context, index) => HeroMode(
+                            enabled: index == _current,
+                            child: Hero(
+                              tag: _heroTag!,
+                              flightShuttleBuilder: (flightContext, animation,
+                                  direction, fromContext, toContext) {
+                                // 回缩沿用浏览中的图片，切页时画面连续。
+                                final hero = (direction == HeroFlightDirection.pop
+                                    ? fromContext.widget
+                                    : toContext.widget) as Hero;
+                                return hero.child;
                               },
-                              onOriginalFailed: () {
-                                if (!mounted) return;
-                                setState(() => _failedOriginals.add(index));
-                                _message('原图加载失败，已显示预览图，可重试');
-                              },
+                              child: _ExplorerImage(
+                                key: ValueKey(index),
+                                gestureKey: _gestures.putIfAbsent(index,
+                                    () => GlobalKey<ExtendedImageGestureState>()),
+                                url: _source(index),
+                                preview: widget.imgUrls[index],
+                                onTap: () => setState(
+                                    () => _controlsVisible = !_controlsVisible),
+                                isOriginal: _source(index) == _original(index),
+                                onLoaded: (url, bytes) {
+                                  if (!mounted ||
+                                      (_loaded.containsKey(url) &&
+                                          (bytes == null ||
+                                              _loaded[url] == bytes))) {
+                                    return;
+                                  }
+                                  setState(() => _loaded[url] = bytes);
+                                },
+                                onOriginalFailed: () {
+                                  if (!mounted) return;
+                                  setState(() => _failedOriginals.add(index));
+                                  _message('原图加载失败，已显示预览图，可重试');
+                                },
+                              ),
                             ),
                           ),
                         ),
