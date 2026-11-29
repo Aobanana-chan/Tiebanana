@@ -81,14 +81,14 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
     if (!mounted) return;
     final int targetIndex =
         _controller.activeTab == TiebaReportRecordTab.accepted ? 0 : 1;
-    if (_mobileTabController.index != targetIndex) {
+    if (!_mobileTabController.indexIsChanging &&
+        _mobileTabController.index != targetIndex) {
       _mobileTabController.index = targetIndex;
     }
     setState(() {});
   }
 
   void _onMobileTabChanged() {
-    if (_mobileTabController.indexIsChanging) return;
     final TiebaReportRecordTab next = _mobileTabController.index == 0
         ? TiebaReportRecordTab.accepted
         : TiebaReportRecordTab.processing;
@@ -455,35 +455,7 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
                   ),
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    Text(
-                      active.loaded
-                          ? '已加载 ${active.items.length} / 共 ${active.total} 条'
-                          : (active.loading ? '正在加载…' : '等待加载'),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: 11.5,
-                        color: tokens.textTertiary,
-                        fontFeatures: const <FontFeature>[
-                          FontFeature.tabularFigures(),
-                        ],
-                      ),
-                    ),
-                    const Spacer(),
-                    if (active.loaded && active.pn > 0)
-                      Text(
-                        '第 ${active.pn} 页',
-                        style:
-                            Theme.of(context).textTheme.labelSmall?.copyWith(
-                          fontSize: 11,
-                          color: tokens.textTertiary,
-                          fontFeatures: const <FontFeature>[
-                            FontFeature.tabularFigures(),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
+                _buildListSummaryRow(context, tokens, active),
               ],
             ),
           ),
@@ -497,6 +469,41 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildListSummaryRow(
+    BuildContext context,
+    TiebananaTokens tokens,
+    ReportRecordTabState active,
+  ) {
+    return Row(
+      children: <Widget>[
+        Text(
+          active.loaded
+              ? '已加载 ${active.items.length} / 共 ${active.total} 条'
+              : (active.loading ? '正在加载…' : '等待加载'),
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            fontSize: 11.5,
+            color: tokens.textTertiary,
+            fontFeatures: const <FontFeature>[
+              FontFeature.tabularFigures(),
+            ],
+          ),
+        ),
+        const Spacer(),
+        if (active.loaded && active.pn > 0)
+          Text(
+            '第 ${active.pn} 页',
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontSize: 11,
+              color: tokens.textTertiary,
+              fontFeatures: const <FontFeature>[
+                FontFeature.tabularFigures(),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -659,17 +666,6 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
   Widget _buildMobile(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
     final ReportRecordTabState active = _controller.currentTabState;
-    final ReportRecordTabState accepted =
-        _controller.tabState(TiebaReportRecordTab.accepted);
-    final ReportRecordTabState processing =
-        _controller.tabState(TiebaReportRecordTab.processing);
-
-    String tabLabel(TiebaReportRecordTab tab, ReportRecordTabState st) {
-      if (st.loaded && st.sessionConfirmed) {
-        return '${tab.label} (${st.total})';
-      }
-      return tab.label;
-    }
 
     return Scaffold(
       backgroundColor: tokens.bg,
@@ -682,6 +678,11 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
             ? TabBar(
                 controller: _mobileTabController,
                 dividerColor: Colors.transparent,
+                indicatorSize: TabBarIndicatorSize.label,
+                indicatorAnimation: TabIndicatorAnimation.linear,
+                splashFactory: NoSplash.splashFactory,
+                overlayColor:
+                    const WidgetStatePropertyAll<Color>(Colors.transparent),
                 indicator: TiebananaPillTabIndicator(
                   color: tokens.primaryContainer,
                 ),
@@ -690,11 +691,11 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
                 tabs: <Widget>[
                   Tab(
                     height: TiebananaPillTabIndicator.tabHeight,
-                    text: tabLabel(TiebaReportRecordTab.accepted, accepted),
+                    text: TiebaReportRecordTab.accepted.label,
                   ),
                   Tab(
                     height: TiebananaPillTabIndicator.tabHeight,
-                    text: tabLabel(TiebaReportRecordTab.processing, processing),
+                    text: TiebaReportRecordTab.processing.label,
                   ),
                 ],
               )
@@ -737,12 +738,30 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
                           boxShadow: tokens.cardShadow,
                         ),
                         clipBehavior: Clip.antiAlias,
-                        child: _buildListContent(
-                          context,
-                          tokens,
-                          active,
-                          windowWidth: MediaQuery.sizeOf(context).width,
-                          highlightSelection: false,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: _buildListSummaryRow(
+                                context,
+                                tokens,
+                                active,
+                              ),
+                            ),
+                            Divider(height: 1, color: tokens.line),
+                            _buildListContent(
+                              context,
+                              tokens,
+                              active,
+                              windowWidth: MediaQuery.sizeOf(context).width,
+                              highlightSelection: false,
+                            ),
+                          ],
                         ),
                       ),
                     ],

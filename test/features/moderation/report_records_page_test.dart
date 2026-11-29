@@ -301,4 +301,37 @@ void main() {
     expect(find.text('举报已提交'), findsOneWidget);
     expect(find.text('查看举报记录'), findsOneWidget);
   });
+
+  testWidgets(
+      'compact 390px TabBar uses pill indicator without half-screen splash/overlay',
+      (WidgetTester tester) async {
+    final _ConfigurableReportApi api = _ConfigurableReportApi();
+    await _pumpPage(tester, api, size: const Size(390, 844));
+
+    final TabBar bar = tester.widget<TabBar>(find.byType(TabBar));
+    expect(bar.splashFactory, NoSplash.splashFactory);
+    expect(bar.overlayColor?.resolve(<WidgetState>{WidgetState.pressed}),
+        Colors.transparent);
+    expect(bar.indicatorSize, TabBarIndicatorSize.label);
+    expect(bar.indicatorAnimation, TabIndicatorAnimation.linear);
+    expect(bar.labelStyle?.fontWeight, bar.unselectedLabelStyle?.fontWeight);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('已受理')),
+        findsOneWidget);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('受理中')),
+        findsOneWidget);
+    expect(find.text('已加载 20 / 共 23 条'), findsOneWidget);
+
+    // 点击切换到「受理中」后，页签文案不追加数量导致宽度跳变，数量在列表摘要行展示
+    await tester.tap(find.descendant(
+        of: find.byType(TabBar), matching: find.text('受理中')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.descendant(of: find.byType(TabBar), matching: find.text('受理中')),
+        findsOneWidget);
+    expect(find.text('已加载 2 / 共 2 条'), findsOneWidget);
+    expect(
+      api.listCalls.where((e) => e.$1 == TiebaReportRecordTab.processing).length,
+      1,
+    );
+  });
 }

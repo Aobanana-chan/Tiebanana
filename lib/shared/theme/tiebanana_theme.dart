@@ -101,11 +101,14 @@ class TiebananaTheme {
       tabBarTheme: TabBarThemeData(
         // 页签统一成 A 方向的药丸：选中项是 primaryContainer 填充 + onPrimaryContainer 文字，
         // 指示器由调用点用 TiebananaPillTabIndicator 传入（需要 context 里的 token），
-        // 所以这里把默认的指示器与分隔线都关掉，避免药丸下面压着一条 1px 线。
+        // 所以这里把默认的指示器、分隔线以及整格矩形水波纹/叠层高亮都关掉，
+        // 避免药丸下面压着一条 1px 线，或点击时先闪出一整块矩形渐变再变回药丸。
         labelColor: p.onPrimaryContainer,
         unselectedLabelColor: p.textSecondary,
         indicatorColor: Colors.transparent,
         dividerColor: Colors.transparent,
+        splashFactory: NoSplash.splashFactory,
+        overlayColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
         labelStyle: text.labelLarge,
         unselectedLabelStyle: text.labelLarge,
       ),
