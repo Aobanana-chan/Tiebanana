@@ -120,10 +120,12 @@ class ThreadReplyDraftController extends ChangeNotifier {
   Future<void> enqueueAndUpload(
     Set<AssetEntity> assets, {
     required bool saveOrigin,
+    ImageWatermark watermark = ImageWatermark.forumName,
     bool newlineBefore = false,
   }) async {
     final List<ImageUploadTask> tasks = <ImageUploadTask>[
-      for (final AssetEntity p in assets) uploads.enqueue(p, saveOrigin),
+      for (final AssetEntity p in assets)
+        uploads.enqueue(p, saveOrigin, watermark: watermark),
     ];
     for (final ImageUploadTask task in tasks) {
       if (_disposed) return;

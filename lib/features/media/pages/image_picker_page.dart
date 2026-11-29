@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/navigation/app_page_route.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
 import 'package:tiebanana/features/media/data/local_image_asset.dart';
@@ -18,11 +19,20 @@ import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/widgets/dashed_border.dart';
 import 'package:tiebanana/shared/widgets/desktop_panel.dart';
 
-/// 图片选择只返回资源，上传与正文编辑由回复面板统一管理。
+class ImagePickerSelection {
+  const ImagePickerSelection(this.assets, this.saveOrigin, this.watermark);
+
+  final Set<AssetEntity> assets;
+  final bool saveOrigin;
+  final ImageWatermark watermark;
+}
+
+/// 图片选择返回资源和上传选项，上传由调用方管理。
 class ImagePickerRoute extends StatefulWidget {
   const ImagePickerRoute({
     super.key,
     this.singleSelection = false,
+    this.allowWatermarkSelection = false,
     this.filePicker,
   });
 
@@ -31,6 +41,8 @@ class ImagePickerRoute extends StatefulWidget {
 
   /// 头像等单图用途；默认发帖流程仍为多选。
   final bool singleSelection;
+
+  final bool allowWatermarkSelection;
 
   @override
   State<ImagePickerRoute> createState() => _ImagePickerRouteState();
@@ -54,6 +66,7 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
   bool _loadingMore = false;
   bool _hasMore = true;
   bool _original = false;
+  ImageWatermark _watermark = ImageWatermark.forumName;
   bool _openingSettings = false;
   bool _pickingFiles = false;
   String? _error;
@@ -330,7 +343,10 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
   void _confirm() {
     if (_selected.isEmpty || _hasOversizeAvatar) return;
     Navigator.pop(
-        context, <dynamic>[Set<AssetEntity>.of(_selected), _original]);
+      context,
+      ImagePickerSelection(
+          Set<AssetEntity>.of(_selected), _original, _watermark),
+    );
   }
 
   Future<void> _chooseAlbum() async {
@@ -552,12 +568,7 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
                     ? _buildWidescreenDesktopFileBody(context, bp)
                     : _buildWidescreenAlbumBody(context, bp),
               ),
-              ImagePickerFooter(
-                count: _selected.length,
-                singleSelection: widget.singleSelection,
-                onConfirm:
-                    (_selected.isEmpty || _hasOversizeAvatar) ? null : _confirm,
-              ),
+              _buildFooter(),
             ],
           ),
         ),
@@ -1462,6 +1473,62 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
                                         key: ValueKey('insp-${focused.id}'),
                                         asset: focused,
                                       ),
+                                      if (widget.allowWatermarkSelection &&
+                                          !widget.singleSelection)
+                                        Positioned(
+                                          left: 8,
+                                          bottom: 8,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: _watermark ==
+                                                      ImageWatermark.none
+                                                  ? tokens.primary
+                                                      .withValues(alpha: 0.88)
+                                                  : tokens.imageScrim
+                                                      .withValues(alpha: 0.66),
+                                              borderRadius:
+                                                  TiebananaMetrics.brPill,
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: <Widget>[
+                                                Icon(
+                                                  _watermark ==
+                                                          ImageWatermark.none
+                                                      ? Icons
+                                                          .layers_clear_outlined
+                                                      : Icons
+                                                          .branding_watermark_outlined,
+                                                  size: 13,
+                                                  color: _watermark ==
+                                                          ImageWatermark.none
+                                                      ? tokens.accentOn
+                                                      : tokens.onImage,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  _watermark ==
+                                                          ImageWatermark.none
+                                                      ? '无水印'
+                                                      : '吧名水印',
+                                                  style: textTheme.labelSmall
+                                                      ?.copyWith(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: _watermark ==
+                                                            ImageWatermark.none
+                                                        ? tokens.accentOn
+                                                        : tokens.onImage,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
                                       Positioned(
                                         right: 8,
                                         bottom: 8,
@@ -1708,35 +1775,73 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
           if (!compactHorizontal && !widget.singleSelection) ...<Widget>[
             Divider(height: 1, color: tokens.line),
             Padding(
-              padding: const EdgeInsets.fromLTRB(15, 10, 15, 12),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(15, 11, 15, 13),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              '原图',
+                              style: textTheme.labelLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '保留原始分辨率与画质，上传较慢',
+                              style: textTheme.labelSmall?.copyWith(
+                                color: tokens.textTertiary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch(
+                        value: _original,
+                        onChanged: (bool value) =>
+                            setState(() => _original = value),
+                      ),
+                    ],
+                  ),
+                  if (widget.allowWatermarkSelection) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Divider(height: 1, color: tokens.line),
+                    const SizedBox(height: 11),
+                    Row(
                       children: <Widget>[
                         Text(
-                          '原图',
+                          '图片水印',
                           style: textTheme.labelLarge?.copyWith(
                             fontWeight: FontWeight.w700,
                             color: tokens.textPrimary,
                           ),
                         ),
-                        Text(
-                          '保留原始分辨率与画质，上传较慢',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: tokens.textTertiary,
-                          ),
-                        ),
+                        const Spacer(),
+                        _WatermarkStateBadge(watermark: _watermark),
                       ],
                     ),
-                  ),
-                  Switch(
-                    value: _original,
-                    onChanged: (bool value) =>
-                        setState(() => _original = value),
-                  ),
+                    const SizedBox(height: 8),
+                    _WatermarkSegmentedControl(
+                      value: _watermark,
+                      onChanged: (ImageWatermark value) =>
+                          setState(() => _watermark = value),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _watermark == ImageWatermark.none
+                          ? '上传时不添加贴吧水印，保留纯净原片'
+                          : '默认在图片右下角附带当前贴吧名水印',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: tokens.textTertiary,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1791,11 +1896,7 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
             _compactGrid(selectedList, selectedSection: true),
         ],
       ),
-      bottomNavigationBar: ImagePickerFooter(
-        count: _selected.length,
-        singleSelection: widget.singleSelection,
-        onConfirm: (_selected.isEmpty || _hasOversizeAvatar) ? null : _confirm,
-      ),
+      bottomNavigationBar: _buildFooter(),
     );
   }
 
@@ -1935,11 +2036,21 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
-      bottomNavigationBar: ImagePickerFooter(
-        count: _selected.length,
-        singleSelection: widget.singleSelection,
-        onConfirm: (_selected.isEmpty || _hasOversizeAvatar) ? null : _confirm,
-      ),
+      bottomNavigationBar: _buildFooter(),
+    );
+  }
+
+  Widget _buildFooter() {
+    return ImagePickerFooter(
+      count: _selected.length,
+      singleSelection: widget.singleSelection,
+      saveOrigin: _original,
+      onConfirm: (_selected.isEmpty || _hasOversizeAvatar) ? null : _confirm,
+      watermark: _watermark,
+      onWatermarkChanged:
+          widget.allowWatermarkSelection && !widget.singleSelection
+              ? (value) => setState(() => _watermark = value)
+              : null,
     );
   }
 
@@ -2193,28 +2304,259 @@ class ImagePickerStateView extends StatelessWidget {
       );
 }
 
+class _WatermarkStateBadge extends StatelessWidget {
+  const _WatermarkStateBadge({required this.watermark});
+
+  final ImageWatermark watermark;
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final bool isNone = watermark == ImageWatermark.none;
+    return AnimatedContainer(
+      duration: TiebananaMetrics.durationFast,
+      curve: TiebananaMetrics.curveStandard,
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: isNone ? tokens.primaryContainer : tokens.fill,
+        borderRadius: TiebananaMetrics.brPill,
+      ),
+      child: Text(
+        isNone ? '已关闭' : '默认',
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: isNone ? tokens.onPrimaryContainer : tokens.textSecondary,
+            ),
+      ),
+    );
+  }
+}
+
+class _WatermarkSegmentedControl extends StatelessWidget {
+  const _WatermarkSegmentedControl({
+    required this.value,
+    required this.onChanged,
+    this.expand = true,
+    this.compact = false,
+  });
+
+  final ImageWatermark value;
+  final ValueChanged<ImageWatermark> onChanged;
+  final bool expand;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final Widget forumSegment = _buildSegment(
+      context,
+      tokens: tokens,
+      option: ImageWatermark.forumName,
+      icon: Icons.branding_watermark_outlined,
+      label: '吧名水印',
+    );
+    final Widget noneSegment = _buildSegment(
+      context,
+      tokens: tokens,
+      option: ImageWatermark.none,
+      icon: Icons.layers_clear_outlined,
+      label: '无水印',
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: tokens.fill,
+        borderRadius: TiebananaMetrics.brCtl,
+        border: Border.all(color: tokens.line),
+      ),
+      child: Row(
+        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        children: <Widget>[
+          if (expand)
+            Expanded(child: forumSegment)
+          else
+            Flexible(child: forumSegment),
+          const SizedBox(width: 3),
+          if (expand)
+            Expanded(child: noneSegment)
+          else
+            Flexible(child: noneSegment),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSegment(
+    BuildContext context, {
+    required TiebananaTokens tokens,
+    required ImageWatermark option,
+    required IconData icon,
+    required String label,
+  }) {
+    final bool selected = value == option;
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final Color fg = selected ? tokens.onPrimaryContainer : tokens.textSecondary;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(11),
+          onTap: () {
+            if (!selected) onChanged(option);
+          },
+          child: AnimatedContainer(
+            duration: TiebananaMetrics.durationFast,
+            curve: TiebananaMetrics.curveStandard,
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 10 : 12,
+              vertical: compact ? 6 : 8,
+            ),
+            decoration: BoxDecoration(
+              color: selected ? tokens.primaryContainer : Colors.transparent,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: selected
+                    ? tokens.primary.withValues(alpha: 0.25)
+                    : Colors.transparent,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(icon, size: compact ? 14 : 15, color: fg),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.labelMedium?.copyWith(
+                      fontSize: compact ? 12 : null,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FooterStatusChip extends StatelessWidget {
+  const _FooterStatusChip({
+    required this.icon,
+    required this.label,
+    this.highlighted = false,
+    this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool highlighted;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final Color bg = highlighted ? tokens.primaryContainer : tokens.fill;
+    final Color fg =
+        highlighted ? tokens.onPrimaryContainer : tokens.textSecondary;
+    final Color border =
+        highlighted ? tokens.primary.withValues(alpha: 0.28) : tokens.line;
+
+    final Widget content = AnimatedContainer(
+      duration: TiebananaMetrics.durationFast,
+      curve: TiebananaMetrics.curveStandard,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: TiebananaMetrics.brPill,
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(icon, size: 14, color: fg),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontWeight: highlighted ? FontWeight.w700 : FontWeight.w600,
+                  color: fg,
+                ),
+          ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return content;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: TiebananaMetrics.brPill,
+        onTap: onTap,
+        child: content,
+      ),
+    );
+  }
+}
+
 class ImagePickerFooter extends StatelessWidget {
   const ImagePickerFooter({
     super.key,
     required this.count,
     this.onConfirm,
     this.singleSelection = false,
+    this.saveOrigin = false,
+    this.watermark = ImageWatermark.forumName,
+    this.onWatermarkChanged,
   });
   final bool singleSelection;
+  final bool saveOrigin;
   final int count;
   final VoidCallback? onConfirm;
+  final ImageWatermark watermark;
+  final ValueChanged<ImageWatermark>? onWatermarkChanged;
 
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final TextTheme textTheme = Theme.of(context).textTheme;
     final double width = MediaQuery.sizeOf(context).width;
     final bool desktop = AppBreakpoints.isDesktopWidth(width);
+    final bool hasDockedInspector = AppBreakpoints.isTwoColumnWidth(width);
     final double hPad = desktop ? AppBreakpoints.pagePaddingFor(width) : 16;
+    final bool showInlineWatermarkBar =
+        !singleSelection && onWatermarkChanged != null && !hasDockedInspector;
+    final bool isNone = watermark == ImageWatermark.none;
+
+    String buildSummaryText() {
+      if (singleSelection) return '下一步裁切头像，不会立即上传';
+      if (onWatermarkChanged == null) return '选择后返回回复框';
+      if (hasDockedInspector) {
+        return count == 0 ? '选择后返回编辑区' : '将按队列顺序添加 $count 张图片';
+      }
+      if (count == 0) {
+        return isNone ? '已设为无水印，选择后添加' : '默认附带吧名水印，选择后添加';
+      }
+      return '已选 $count 张${saveOrigin ? ' · 原图' : ''} · ${isNone ? '无水印' : '吧名水印'}';
+    }
 
     return Material(
       color: tokens.surface,
       child: DecoratedBox(
-        decoration: desktop
+        decoration: (desktop || showInlineWatermarkBar)
             ? BoxDecoration(
                 border: Border(top: BorderSide(color: tokens.line)),
               )
@@ -2228,34 +2570,155 @@ class ImagePickerFooter extends StatelessWidget {
                 maxWidth:
                     desktop ? AppBreakpoints.pageMaxWidth : double.infinity,
               ),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: hPad,
-                  vertical: desktop ? 12 : 16,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Text(
-                        singleSelection ? '下一步裁切头像，不会立即上传' : '选择后返回回复框',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (showInlineWatermarkBar) ...<Widget>[
+                    Container(
+                      width: double.infinity,
+                      color: tokens.surfaceAlt.withValues(alpha: 0.45),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: hPad,
+                        vertical: 9,
+                      ),
+                      child: LayoutBuilder(
+                        builder:
+                            (BuildContext context, BoxConstraints constraints) {
+                          return SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 12,
+                              runSpacing: 8,
+                              children: <Widget>[
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      isNone
+                                          ? Icons.layers_clear_outlined
+                                          : Icons.branding_watermark_outlined,
+                                      size: 16,
+                                      color: isNone
+                                          ? tokens.primary
+                                          : tokens.textSecondary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '图片水印',
+                                      style: textTheme.labelMedium?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.textPrimary,
+                                      ),
+                                    ),
+                                    if (constraints.maxWidth >= 420) ...<Widget>[
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        isNone ? '· 不添加贴吧水印' : '· 附带当前吧名水印',
+                                        style: textTheme.labelSmall?.copyWith(
+                                          color: tokens.textTertiary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: constraints.maxWidth,
+                                  ),
+                                  child: _WatermarkSegmentedControl(
+                                    value: watermark,
+                                    onChanged: onWatermarkChanged!,
+                                    expand: false,
+                                    compact: true,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: onConfirm,
-                      child: Text(
-                        count == 0
-                            ? '请选择图片'
-                            : singleSelection
-                                ? '裁切头像'
-                                : '添加（$count）',
-                      ),
-                    ),
+                    Divider(height: 1, color: tokens.line),
                   ],
-                ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: hPad,
+                      vertical: desktop
+                          ? 12
+                          : (showInlineWatermarkBar ? 12 : 16),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: hasDockedInspector &&
+                                  !singleSelection &&
+                                  (saveOrigin || onWatermarkChanged != null)
+                              ? Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: <Widget>[
+                                    Text(
+                                      buildSummaryText(),
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: tokens.textSecondary,
+                                      ),
+                                    ),
+                                    if (saveOrigin)
+                                      const _FooterStatusChip(
+                                        icon: Icons.hd_outlined,
+                                        label: '原图',
+                                        highlighted: true,
+                                      ),
+                                    if (onWatermarkChanged != null)
+                                      Tooltip(
+                                        message: isNone
+                                            ? '当前不加水印，点击恢复吧名水印'
+                                            : '当前附带吧名水印，点击切换为无水印',
+                                        child: _FooterStatusChip(
+                                          icon: isNone
+                                              ? Icons.layers_clear_outlined
+                                              : Icons
+                                                  .branding_watermark_outlined,
+                                          label: isNone ? '无水印' : '吧名水印',
+                                          highlighted: isNone,
+                                          onTap: () => onWatermarkChanged!(
+                                            isNone
+                                                ? ImageWatermark.forumName
+                                                : ImageWatermark.none,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                )
+                              : Text(
+                                  buildSummaryText(),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: isNone && !singleSelection
+                                        ? tokens.primary
+                                        : tokens.textSecondary,
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: onConfirm,
+                          child: Text(
+                            count == 0
+                                ? '请选择图片'
+                                : singleSelection
+                                    ? '裁切头像'
+                                    : '添加（$count）',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

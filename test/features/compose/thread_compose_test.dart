@@ -124,11 +124,17 @@ void main() {
         useTail: true,
         poll: ComposePoll(
             title: '选哪个', options: ['山', '海'], multiple: true, days: 7),
-        attachments: [ComposeAttachment('image-id', true)]);
+        attachments: [
+          ComposeAttachment('image-id', true, watermark: ImageWatermark.none),
+        ]);
     final restored = ThreadComposeDraft.decode(draft.encode());
     expect(restored.encode(), draft.encode());
     expect(restored.hasContent, isTrue);
     expect(restored.poll!.multiple, isTrue);
+    expect(restored.attachments.single.watermark, ImageWatermark.none);
+    final legacy = ThreadComposeDraft.decode(
+        draft.encode().replaceFirst(',"watermark":"none"', ''));
+    expect(legacy.attachments.single.watermark, ImageWatermark.forumName);
     expect(() => ThreadComposeDraft.decode('{"version":2}'),
         throwsFormatException);
   });

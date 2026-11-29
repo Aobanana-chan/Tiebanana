@@ -38,6 +38,7 @@ class _TestReplyApi extends DemoTiebaApi {
   String? lastContent;
   String? lastPid;
   List<String>? lastPhotos;
+  ImageWatermark? lastUploadWatermark;
   int replyCalls = 0;
 
   @override
@@ -56,6 +57,7 @@ class _TestReplyApi extends DemoTiebaApi {
     bool saveOrigin,
     UploadFile file,
   ) async {
+    lastUploadWatermark = file.watermark;
     return TiebaUploadedImage(
       picId: 'pic_001',
       width: file.width,
@@ -353,8 +355,10 @@ void main() {
       tester.element(dockedField),
       listen: false,
     );
-    final ImageUploadTask uploadedTask = uploads.enqueue(asset, false);
+    final ImageUploadTask uploadedTask =
+        uploads.enqueue(asset, false, watermark: ImageWatermark.none);
     await uploads.upload(uploadedTask);
+    expect(api.lastUploadWatermark, ImageWatermark.none);
     await uploads.thumbnailFor(asset);
     final String picToken = TiebaParser.contentBuilder(
       ContentBuilderType.Picture,

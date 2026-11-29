@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:tieba_contract/tieba_contract.dart';
+
 /// 发帖编辑器的本机草稿数据。
 class ComposePoll {
   const ComposePoll({
@@ -26,9 +28,11 @@ class ComposePoll {
 }
 
 class ComposeAttachment {
-  const ComposeAttachment(this.assetId, this.original);
+  const ComposeAttachment(this.assetId, this.original,
+      {this.watermark = ImageWatermark.forumName});
   final String assetId;
   final bool original;
+  final ImageWatermark watermark;
 }
 
 class ComposeScoreItem {
@@ -132,7 +136,11 @@ class ThreadComposeDraft {
           },
         'attachments': [
           for (final a in attachments)
-            {'id': a.assetId, 'original': a.original},
+            {
+              'id': a.assetId,
+              'original': a.original,
+              'watermark': a.watermark.name,
+            },
         ],
       });
 
@@ -184,7 +192,13 @@ class ThreadComposeDraft {
       poll: poll,
       attachments: [
         for (final value in data['attachments'] as List)
-          ComposeAttachment(value['id'] as String, value['original'] as bool),
+          ComposeAttachment(
+            value['id'] as String,
+            value['original'] as bool,
+            watermark: value['watermark'] == ImageWatermark.none.name
+                ? ImageWatermark.none
+                : ImageWatermark.forumName,
+          ),
       ],
     );
   }

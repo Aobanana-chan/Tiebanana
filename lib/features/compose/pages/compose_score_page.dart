@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart' show ThumbnailSize;
 import 'package:flutter/services.dart';
-import 'package:photo_manager/photo_manager.dart';
 import 'package:tiebanana/features/media/data/local_image_asset.dart';
 import 'package:tiebanana/features/compose/models/thread_compose_draft.dart';
 import 'package:tiebanana/app/navigation/app_page_route.dart';
@@ -50,10 +50,10 @@ class _ComposeScorePageState extends State<ComposeScorePage> {
     if (_items.length >= 30 || _picking) return;
     setState(() => _picking = true);
     try {
-      final result = await Navigator.push<List<dynamic>>(
+      final result = await Navigator.push<ImagePickerSelection>(
           context, appPageRoute(builder: (_) => const ImagePickerRoute()));
       if (!mounted || result == null) return;
-      final assets = (result[0] as Set<AssetEntity>).toList();
+      final assets = result.assets.toList();
       final limit = (30 - _items.length).clamp(0, 9);
       if (assets.length > limit) {
         setState(() => _error = '每次最多添加 $limit 张图片，请重新选择');

@@ -5,7 +5,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:photo_manager/photo_manager.dart';
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/app/navigation/app_page_route.dart';
@@ -176,13 +175,13 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       }
       return file.readAsBytes();
     }
-    final selection = await Navigator.push<List<dynamic>>(
+    final selection = await Navigator.push<ImagePickerSelection>(
       context,
       appPageRoute(
           builder: (_) => const ImagePickerRoute(singleSelection: true)),
     );
     if (!mounted || selection == null) return null;
-    final assets = selection.first as Set<AssetEntity>;
+    final assets = selection.assets;
     if (assets.isEmpty) return null;
     final file = await assets.single.file;
     if (file == null) throw StateError('无法读取这张照片');

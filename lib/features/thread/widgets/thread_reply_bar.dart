@@ -6,7 +6,6 @@ import 'package:tiebanana/features/thread/state/thread_reply_draft.dart';
 import 'package:tiebanana/shared/layout/app_breakpoints.dart';
 import 'package:tiebanana/shared/widgets/adaptive_panel.dart';
 import 'package:tiebanana/shared/widgets/app_toast.dart';
-import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 
 import 'package:tieba_contract/tieba_contract.dart';
@@ -16,6 +15,7 @@ import 'package:tiebanana/core/platform/official_tieba.dart';
 import 'package:tiebanana/shared/content/posting_risk_warning.dart';
 import 'package:tiebanana/features/account/data/account_store.dart';
 import 'package:tiebanana/features/media/state/image_upload.dart';
+import 'package:tiebanana/features/media/pages/image_picker_page.dart';
 import 'package:tiebanana/app/navigation/route_names.dart';
 import 'package:tiebanana/features/thread/pages/thread_page.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
@@ -1003,25 +1003,28 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                             onRemove: _removeImage,
                             onAddImage: () async {
                               setState(() => imageInputActive = false);
-                              final dynamic data = await Navigator.pushNamed(
+                              final selection = await Navigator.pushNamed<
+                                  ImagePickerSelection>(
                                 context,
                                 PageRouter.imagePicker,
                               );
                               if (!mounted) return;
-                              if (data != null) {
-                                final Set<AssetEntity> pic =
-                                    (data as List)[0] as Set<AssetEntity>;
-                                final bool saveOrigin = data[1] as bool;
+                              if (selection != null) {
                                 setState(() => imageInputActive = true);
                                 if (widget.draft != null) {
                                   await widget.draft!.enqueueAndUpload(
-                                    pic,
-                                    saveOrigin: saveOrigin,
+                                    selection.assets,
+                                    saveOrigin: selection.saveOrigin,
+                                    watermark: selection.watermark,
                                   );
                                 } else {
                                   final tasks = [
-                                    for (final p in pic)
-                                      imagesUpload.enqueue(p, saveOrigin),
+                                    for (final asset in selection.assets)
+                                      imagesUpload.enqueue(
+                                        asset,
+                                        selection.saveOrigin,
+                                        watermark: selection.watermark,
+                                      ),
                                   ];
                                   for (final task in tasks) {
                                     if (!mounted) return;
@@ -1277,9 +1280,8 @@ class _AttachmentTileState extends State<_AttachmentTile> {
                           child: CircularProgressIndicator(
                             strokeWidth: 2,
                             color: tokens.primary,
-                            value: task.total > 0
-                                ? task.sent / task.total
-                                : null,
+                            value:
+                                task.total > 0 ? task.sent / task.total : null,
                           ),
                         ),
                       ),

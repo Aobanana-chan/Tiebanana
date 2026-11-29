@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/features/media/state/image_upload.dart';
 import 'package:tiebanana/features/media/pages/image_picker_page.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
@@ -241,17 +242,18 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     var round = 0;
-    List<dynamic>? poppedResult;
+    ImagePickerSelection? poppedResult;
     await tester.pumpWidget(MaterialApp(
       theme: TiebananaTheme.light(seedOf('blue'), 14),
       home: Builder(
         builder: (context) => Scaffold(
           body: TextButton(
             onPressed: () async {
-              poppedResult = await Navigator.push<List<dynamic>>(
+              poppedResult = await Navigator.push<ImagePickerSelection>(
                 context,
                 MaterialPageRoute(
                   builder: (_) => ImagePickerRoute(
+                    allowWatermarkSelection: true,
                     filePicker: (_) async {
                       round++;
                       if (round == 1) return <AssetEntity>[];
@@ -313,18 +315,81 @@ void main() {
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
 
-    // 开启原图并确认返回：保持调序后的 LinkedHashSet 顺序
+    // 开启原图并切换图片水印后确认返回：保持调序后的 LinkedHashSet 顺序
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
+    expect(find.text('图片水印'), findsOneWidget);
+    expect(find.text('默认'), findsOneWidget);
+    expect(find.text('默认在图片右下角附带当前贴吧名水印'), findsOneWidget);
+    await tester.tap(find.text('无水印').first);
+    await tester.pumpAndSettle();
+    expect(find.text('已关闭'), findsOneWidget);
+    expect(find.text('上传时不添加贴吧水印，保留纯净原片'), findsOneWidget);
+    // 底部汇总芯片与右侧面板双向同步：点击切回吧名水印再切回无水印
+    await tester.tap(find.text('无水印').last);
+    await tester.pumpAndSettle();
+    expect(find.text('默认'), findsOneWidget);
+    await tester.tap(find.text('吧名水印').last);
+    await tester.pumpAndSettle();
+    expect(find.text('已关闭'), findsOneWidget);
     await tester.tap(find.text('添加（2）'));
     await tester.pumpAndSettle();
 
     expect(poppedResult, isNotNull);
-    final selected = poppedResult![0] as Set<AssetEntity>;
+    final selected = poppedResult!.assets;
     expect(selected.map((e) => e.id).toList(), <String>['file-b', 'file-a']);
-    expect(poppedResult![1], isTrue);
+    expect(poppedResult!.saveOrigin, isTrue);
+    expect(poppedResult!.watermark, ImageWatermark.none);
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  for (final dark in [false, true]) {
+    testWidgets('窄屏小屏大字号下水印分段控制无溢出 dark=$dark', (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      ImagePickerSelection? poppedResult;
+      await tester.pumpWidget(MaterialApp(
+        theme: dark
+            ? TiebananaTheme.dark(seedOf('blue'), 22.5)
+            : TiebananaTheme.light(seedOf('blue'), 22.5),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                poppedResult = await Navigator.push<ImagePickerSelection>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        const ImagePickerRoute(allowWatermarkSelection: true),
+                  ),
+                );
+              },
+              child: const Text('打开选图'),
+            ),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('打开选图'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('图片水印'), findsOneWidget);
+      expect(find.text('吧名水印'), findsOneWidget);
+      expect(find.text('无水印'), findsOneWidget);
+      await tester.tap(find.byType(ImageSelectionTile).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('无水印'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 张 · 无水印'), findsOneWidget);
+      await tester.tap(find.text('添加（1）'));
+      await tester.pumpAndSettle();
+
+      expect(poppedResult?.watermark, ImageWatermark.none);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('宽屏桌面头像模式：隐藏原图开关并展示头像校验面板', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -382,7 +447,7 @@ void main() {
   });
 
   for (final width in <double>[1280, 1080, 820, 640]) {
-    testWidgets('多断点宽度 $width 下桌面选图无溢出', (tester) async {
+    testWidgets('多断点宽度 $width 下桌面选图（含水印选择）无溢出', (tester) async {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -391,6 +456,7 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: TiebananaTheme.light(seedOf('blue'), 16),
         home: ImagePickerRoute(
+          allowWatermarkSelection: true,
           filePicker: (_) async => <AssetEntity>[
             AssetEntity(id: 'w1', typeInt: 1, width: 1200, height: 800),
             AssetEntity(id: 'w2', typeInt: 1, width: 800, height: 1200),
@@ -399,6 +465,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
       expect(find.text('已选 2 张'), findsOneWidget);
+      expect(find.text('吧名水印'), findsWidgets);
+      expect(find.text('无水印'), findsWidgets);
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
   }

@@ -7,9 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
-import 'package:photo_manager/photo_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:tiebanana/core/platform/official_tieba.dart';
+import 'package:tiebanana/features/media/pages/image_picker_page.dart';
 import 'package:tiebanana/features/media/state/image_upload.dart';
 import 'package:tiebanana/shared/content/emoji_panel.dart';
 import 'package:tiebanana/shared/content/posting_risk_warning.dart';
@@ -987,7 +987,8 @@ class ThreadPageMainState extends State<ThreadPageMain>
           await Global.tiebaAPI.getThreadPage(widget.kz, pn: 1, onlyLz: lz);
       if (!mounted || cacheUid != (AccountStore.currentUid ?? '')) return;
       await Global.threadCache.savePage(cacheUid, page,
-          onlyLz: lz, stored: isStored && (Global.setting.markedCache ?? true));
+          onlyLz: lz,
+          stored: isStored && (Global.setting.markedCache ?? true));
       if (!mounted) return;
       // 只更新帖元数据（投票状态 / 票数），不动已读楼层与滚动位置。
       setState(() => info.thread = page.thread);
@@ -1208,8 +1209,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
           .getThreadPage(widget.kz, pn: targetPage, onlyLz: lz);
       if (!mounted || cacheUid != (AccountStore.currentUid ?? '')) return;
       await Global.threadCache.savePage(cacheUid, page,
-          onlyLz: lz,
-          stored: isStored && (Global.setting.markedCache ?? true));
+          onlyLz: lz, stored: isStored && (Global.setting.markedCache ?? true));
       if (!mounted) return;
 
       final int actualPn =
@@ -3733,14 +3733,13 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
   Future<void> _pickImage() async {
     if (!await _ensureRiskAcked()) return;
     if (!mounted) return;
-    final dynamic data =
-        await Navigator.pushNamed(context, PageRouter.imagePicker);
-    if (!mounted || data == null) return;
-    final Set<AssetEntity> pic = (data as List)[0] as Set<AssetEntity>;
-    final bool saveOrigin = data[1] as bool;
+    final selection = await Navigator.pushNamed<ImagePickerSelection>(
+        context, PageRouter.imagePicker);
+    if (!mounted || selection == null) return;
     await widget.draft.enqueueAndUpload(
-      pic,
-      saveOrigin: saveOrigin,
+      selection.assets,
+      saveOrigin: selection.saveOrigin,
+      watermark: selection.watermark,
       newlineBefore: true,
     );
   }

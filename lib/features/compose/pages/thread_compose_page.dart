@@ -130,7 +130,8 @@ class _ThreadComposePageState extends State<ThreadComposePage>
         score: _score,
         attachments: [
           for (final task in _images.tasks)
-            ComposeAttachment(task.asset.id, task.saveOrigin),
+            ComposeAttachment(task.asset.id, task.saveOrigin,
+                watermark: task.watermark),
           ..._unavailableImages,
         ],
       );
@@ -233,7 +234,8 @@ class _ThreadComposePageState extends State<ThreadComposePage>
             _unavailableImages.add(attachment);
           } else {
             // 重启后不信任旧上传结果；由用户重试，重新取得服务端图片标识。
-            _images.enqueue(asset, attachment.original);
+            _images.enqueue(asset, attachment.original,
+                watermark: attachment.watermark);
           }
         }
         for (final item in _score?.items ?? <ComposeScoreItem>[]) {
@@ -724,13 +726,17 @@ class _ThreadComposePageState extends State<ThreadComposePage>
     }
     FocusScope.of(context).unfocus();
     setState(() => _emoji = false);
-    final selection = await Navigator.push<List<dynamic>>(
-        context, appPageRoute(builder: (_) => const ImagePickerRoute()));
+    final selection = await Navigator.push<ImagePickerSelection>(
+      context,
+      appPageRoute(
+        builder: (_) => const ImagePickerRoute(allowWatermarkSelection: true),
+      ),
+    );
     if (!mounted || selection == null || !_sameAccount) return;
-    final assets = selection[0] as Set<AssetEntity>;
-    final original = selection[1] as bool;
+    final assets = selection.assets;
     for (final asset in assets) {
-      final task = _images.enqueue(asset, original);
+      final task = _images.enqueue(asset, selection.saveOrigin,
+          watermark: selection.watermark);
       unawaited(_images.upload(task));
     }
     if (assets.isNotEmpty) _changed();
@@ -1578,6 +1584,22 @@ class _ComposeImageTileState extends State<_ComposeImageTile> {
                       borderRadius: TiebananaMetrics.brXs),
                   child: Text('${widget.index + 1}',
                       style: Theme.of(context).textTheme.labelSmall))),
+          if (!widget.preview && task.watermark == ImageWatermark.none)
+            Positioned(
+                right: 5,
+                bottom: 5,
+                child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                        color: tokens.imageScrim.withValues(alpha: 0.65),
+                        borderRadius: TiebananaMetrics.brXs),
+                    child: Text('无水印',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                              color: tokens.onImage,
+                              fontWeight: FontWeight.w600,
+                            )))),
         ]));
   }
 }

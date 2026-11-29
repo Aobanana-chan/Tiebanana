@@ -13,6 +13,7 @@ import 'package:tiebanana/app/lifecycle/app_lifecycle.dart';
 import 'package:tiebanana/app/navigation/app_route_observer.dart';
 import 'package:tiebanana/core/cache/image_cache_manager.dart';
 import 'package:tiebanana/features/account/state/user_state.dart';
+import 'package:tiebanana/features/media/pages/image_picker_page.dart';
 import 'package:tiebanana/features/settings/state/app_settings.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_theme.dart';
@@ -149,14 +150,15 @@ class App extends StatelessWidget {
                   //配置命名路由
                   onGenerateRoute: (settings) {
                     LifeTimeCallback().route(settings);
-                    if (AppRouter.routes.containsKey(settings.name)) {
-                      return appPageRoute(
-                          settings: settings,
-                          builder: (context) => ClipBordObserver(
-                              child:
-                                  AppRouter.routes[settings.name]!(context)));
+                    final pageBuilder = AppRouter.routes[settings.name];
+                    if (pageBuilder == null) return null;
+                    Widget builder(BuildContext context) =>
+                        ClipBordObserver(child: pageBuilder(context));
+                    if (settings.name == PageRouter.imagePicker) {
+                      return appPageRoute<ImagePickerSelection>(
+                          settings: settings, builder: builder);
                     }
-                    return null;
+                    return appPageRoute(settings: settings, builder: builder);
                   },
                   themeMode: Global.setting.darkModel == 0
                       ? ThemeMode.system

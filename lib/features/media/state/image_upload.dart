@@ -7,9 +7,11 @@ import 'package:tiebanana/app/global.dart';
 
 ///图片上传notify
 class ImageUploadTask {
-  ImageUploadTask(this.asset, this.saveOrigin);
+  ImageUploadTask(this.asset, this.saveOrigin,
+      {this.watermark = ImageWatermark.forumName});
   final AssetEntity asset;
   final bool saveOrigin;
+  final ImageWatermark watermark;
   int sent = 0;
   int total = 0;
   bool uploading = false;
@@ -66,11 +68,12 @@ class ImageUploadProviderModel with ChangeNotifier {
     _notify();
   }
 
-  ImageUploadTask enqueue(AssetEntity asset, bool saveOrigin) {
+  ImageUploadTask enqueue(AssetEntity asset, bool saveOrigin,
+      {ImageWatermark watermark = ImageWatermark.forumName}) {
     for (final existing in tasks) {
       if (existing.asset.id == asset.id) return existing;
     }
-    final task = ImageUploadTask(asset, saveOrigin);
+    final task = ImageUploadTask(asset, saveOrigin, watermark: watermark);
     tasks.add(task);
     _notify();
     return task;
@@ -108,6 +111,7 @@ class ImageUploadProviderModel with ChangeNotifier {
             width: task.asset.width,
             height: task.asset.height,
             resourceId: task.asset.id,
+            watermark: task.watermark,
             onProgress: (sent, total) {
               task.sent = sent;
               task.total = total;

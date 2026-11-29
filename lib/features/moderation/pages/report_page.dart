@@ -117,10 +117,10 @@ class _ReportPageState extends State<ReportPage> {
   }
 
   Future<void> _pickImages() async {
-    final result = await Navigator.push<List<dynamic>>(
+    final result = await Navigator.push<ImagePickerSelection>(
         context, appPageRoute(builder: (_) => const ImagePickerRoute()));
     if (!mounted || result == null) return;
-    final assets = result[0] as Set<AssetEntity>;
+    final assets = result.assets;
     if (assets.length + _images.length > 4) {
       _message('最多添加 4 张图片，请重新选择');
       return;

@@ -80,7 +80,7 @@ abstract class AppRouter {
     },
     "broadcastFeed": (context) => const BroadcastFeedPage(),
     "imagePicker": (context) {
-      return const ImagePickerRoute();
+      return const ImagePickerRoute(allowWatermarkSelection: true);
     },
     "user": (context) {
       return UserVisitor(
