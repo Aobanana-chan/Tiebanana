@@ -6,7 +6,7 @@
 
 **轻一点，逛贴吧。**
 
-基于 Flutter 的第三方百度贴吧客户端 · Android / iOS（实验性）/ Windows（实验性） · **1.1.1**
+基于 Flutter 的第三方百度贴吧客户端 · Android / iOS（实验性）/ Windows · **1.1.1**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](#下载安装)
@@ -68,20 +68,20 @@ iOS 版还没经过测试，不一定可以正常使用。
 系统要求 15.0 及以上，Release 里的 iOS 包文件名以 `-ios-unsigned.ipa` 结尾。
 下载后用自己签名安装。
 
-### Windows（实验性）
+### Windows
 
 Windows 版已经过少量测试，可能仍有问题。系统要求 Windows 10 / 11 64 位，Release 里的文件以
 `-windows-x64.zip` 结尾。解压后保留整个目录，运行 `Tiebanana/tiebanana.exe`。
-网页登录需要系统已安装 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，
+需要系统已安装 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，
 Windows 11 一般已自带。
 
 ## 从源码运行
 
 ### 环境
 
-- Flutter **3.47.x**（当前使用 3.47.7）与其自带的 Dart SDK。
-- JDK 17、Android SDK，以及 Android 真机或模拟器。
-- 构建 iOS 时需要 macOS、Xcode 及 iOS SDK、CocoaPods；无需 Android 环境。
+- Flutter **3.47.x**（当前使用 3.47.7）。
+- JDK 17、Android SDK。
+- 构建 iOS 时需要 macOS、Xcode 及 iOS SDK、CocoaPods。
 - Git：用于拉取项目和公开契约子模块。
 
 ### 获取与启动
@@ -121,7 +121,7 @@ flutter build ios --release --no-codesign
 
 产物在 `build/ios/iphoneos/Runner.app`，签名后才能安装。
 
-### 构建 Windows（实验性）
+### 构建 Windows
 
 需要 Visual Studio C++、[NuGet CLI](https://www.nuget.org/downloads)（加入 PATH）和开发者模式；
 网页功能需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
@@ -150,8 +150,7 @@ lib/
 └── shared/              共享组件、内容渲染、媒体与主题
 packages/
 ├── tieba_contract/      公开数据模型、后端接口与演示数据（子模块）
-├── tieba_backend_demo/  默认演示后端装配包
-└── headless_tieba/      私有贴吧 API 实现（可选子模块）
+└── tieba_backend_demo/  默认演示后端装配包
 test/                   自动化测试
 docs/screenshots/       README 界面截图
 tool/                   开发工具与私有构建适配模板
@@ -196,7 +195,6 @@ dependency_overrides:
 重新执行 `flutter pub get` 后即可使用自己的实现。
 现有私有后端的装配模板见
 [`tool/private/pubspec_overrides.example.yaml`](tool/private/pubspec_overrides.example.yaml)，
-仅供拥有相应仓库权限的维护者使用，公开构建不需要它。
 
 ## 参与与许可
 
