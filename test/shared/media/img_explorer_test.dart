@@ -11,6 +11,7 @@ import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_theme.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
+import 'package:tiebanana/shared/widgets/broadcast_image_lightbox.dart';
 
 void main() {
   setUp(() {
@@ -464,5 +465,152 @@ void main() {
     expect(find.byIcon(Icons.download_rounded), findsOneWidget);
     expect(find.byTooltip('保存原图'), findsOneWidget);
     expect(find.text('保存原图'), findsNothing);
+  });
+
+  test('computeImageZoomScales 为长竖图与长横图计算足够的双击和最大缩放倍率', () {
+    final tallOnPhone = computeImageZoomScales(
+      imageSize: const Size(800, 16000),
+      viewportSize: const Size(390, 844),
+    );
+    expect(tallOnPhone.doubleTapScale, closeTo(390 / (844 * 800 / 16000), .01));
+    expect(tallOnPhone.maxScale, greaterThan(20));
+
+    final tallOnDesktop = computeImageZoomScales(
+      imageSize: const Size(800, 16000),
+      viewportSize: const Size(1280, 720),
+    );
+    expect(tallOnDesktop.doubleTapScale, closeTo(20, .01));
+    expect(tallOnDesktop.maxScale, greaterThan(80));
+
+    final wideOnPhone = computeImageZoomScales(
+      imageSize: const Size(12000, 800),
+      viewportSize: const Size(390, 844),
+    );
+    expect(wideOnPhone.doubleTapScale, closeTo(15, .01));
+    expect(wideOnPhone.maxScale, greaterThan(70));
+
+    final normal = computeImageZoomScales(
+      imageSize: const Size(1080, 1920),
+      viewportSize: const Size(390, 844),
+    );
+    expect(normal.doubleTapScale, 2.5);
+    expect(normal.maxScale, 5.0);
+  });
+
+  for (final viewport in [const Size(390, 844), const Size(1280, 720)]) {
+    testWidgets('长图双击可放大至可读宽度并上下滚动浏览 viewport=$viewport', (tester) async {
+      const url = 'https://test.invalid/long-vertical.png';
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+      final picture = recorder.endRecording();
+      final image = await tester.runAsync(() => picture.toImage(40, 800));
+      picture.dispose();
+      final provider = ExtendedNetworkImageProvider(url, cache: true);
+      PaintingBinding.instance.imageCache.putIfAbsent(
+          provider,
+          () => OneFrameImageStreamCompleter(
+              Future.value(ImageInfo(image: image!))));
+      await open(
+          tester,
+          const ZoomedImgExplorer(
+            imgUrls: [url],
+            heroTagSalt: 'long-img',
+          ),
+          size: viewport);
+      await tester.pump();
+      final gesture = tester
+          .state<ExtendedImageGestureState>(find.byType(ExtendedImageGesture));
+      final config = gesture.imageGestureConfig!;
+      final expected = computeImageZoomScales(
+        imageSize: const Size(40, 800),
+        viewportSize: viewport,
+      );
+      expect(config.maxScale, closeTo(expected.maxScale, .01));
+      expect(config.maxScale, greaterThan(15));
+
+      final center = tester.getCenter(find.byType(ExtendedImageGesture));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(gesture.gestureDetails!.totalScale,
+          closeTo(expected.doubleTapScale, .05));
+      expect(gesture.gestureDetails!.destinationRect!.width,
+          closeTo(viewport.shortestSide, 1));
+
+      final beforeDy = gesture.gestureDetails!.offset!.dy;
+      await tester.timedDragFrom(
+          center, const Offset(0, -120), const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(gesture.gestureDetails!.offset!.dy, lessThan(beforeDy));
+
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(gesture.gestureDetails!.totalScale, closeTo(1, .01));
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    });
+  }
+
+  testWidgets('桌面端广播灯箱长图可放大超过 300% 且围绕中心缩放不偏移出界', (tester) async {
+    const url = 'https://test.invalid/broadcast-long.png';
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.green, BlendMode.src);
+    final picture = recorder.endRecording();
+    final image = await tester.runAsync(() => picture.toImage(40, 800));
+    picture.dispose();
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        NetworkImage(url),
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image!))));
+
+    await open(
+      tester,
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: FilledButton(
+              onPressed: () => showBroadcastImageLightbox(
+                context,
+                url: url,
+                title: '长图广播',
+                desktop: true,
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+      size: const Size(1280, 800),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 8; i++) {
+      await tester.tap(find.text('+'));
+      await tester.pump();
+    }
+    final viewer =
+        tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
+    final matrix = viewer.transformationController!.value;
+    final scale = matrix.getMaxScaleOnAxis();
+    expect(scale, greaterThan(5.0));
+    final viewerBox = tester.getSize(find.byType(InteractiveViewer));
+    final centerPoint = MatrixUtils.transformPoint(
+        matrix, Offset(viewerBox.width / 2, viewerBox.height / 2));
+    expect(centerPoint.dx, closeTo(viewerBox.width / 2, .5));
+    expect(centerPoint.dy, closeTo(viewerBox.height / 2, .5));
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
   });
 }

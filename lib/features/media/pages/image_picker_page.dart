@@ -12,6 +12,7 @@ import 'package:tiebanana/features/media/data/local_image_asset.dart';
 import 'package:tiebanana/features/media/widgets/image_picker_lightbox.dart';
 import 'package:tiebanana/shared/layout/app_breakpoints.dart';
 import 'package:tiebanana/shared/layout/page_wrap.dart';
+import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/widgets/dashed_border.dart';
@@ -444,8 +445,51 @@ class _ImagePickerRouteState extends State<ImagePickerRoute>
         builder: (BuildContext context) => Scaffold(
           backgroundColor: Colors.black,
           appBar: AppBar(title: const Text('预览图片')),
-          body: Center(
-            child: ExtendedImage.file(file, mode: ExtendedImageMode.gesture),
+          body: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final Size viewportSize = constraints.biggest;
+              return ExtendedImage.file(
+                file,
+                fit: BoxFit.contain,
+                mode: ExtendedImageMode.gesture,
+                initGestureConfigHandler: (ExtendedImageState state) {
+                  final ImageInfo? info = state.extendedImageInfo;
+                  final scales = info == null
+                      ? (maxScale: 5.0, doubleTapScale: 2.5)
+                      : computeImageZoomScales(
+                          imageSize: Size(
+                            info.image.width / info.scale,
+                            info.image.height / info.scale,
+                          ),
+                          viewportSize: viewportSize,
+                        );
+                  return GestureConfig(
+                    reverseMousePointerScrollDirection: true,
+                    initialScale: 1,
+                    minScale: 1,
+                    maxScale: scales.maxScale,
+                  );
+                },
+                onDoubleTap: (ExtendedImageGestureState state) {
+                  final ImageInfo? info =
+                      state.widget.extendedImageState.extendedImageInfo;
+                  final scales = info == null
+                      ? (maxScale: 5.0, doubleTapScale: 2.5)
+                      : computeImageZoomScales(
+                          imageSize: Size(
+                            info.image.width / info.scale,
+                            info.image.height / info.scale,
+                          ),
+                          viewportSize: viewportSize,
+                        );
+                  final double current =
+                      state.gestureDetails?.totalScale ?? 1.0;
+                  state.handleDoubleTap(
+                    scale: current > 1.01 ? 1.0 : scales.doubleTapScale,
+                  );
+                },
+              );
+            },
           ),
           bottomNavigationBar: SafeArea(
             child: Padding(

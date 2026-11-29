@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:tiebanana/features/media/data/local_image_asset.dart';
+import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
@@ -133,6 +135,11 @@ class _ImagePickerLightboxDialogState
   Uint8List? _fallbackThumb;
   ImageAssetMeta? _meta;
   int _loadEpoch = 0;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageListener;
+  Size? _decodedImageSize;
+  Size _viewportSize = Size.zero;
+  Offset? _doubleTapLocalPosition;
 
   AssetEntity get _current => widget.images[_index];
 
@@ -144,16 +151,50 @@ class _ImagePickerLightboxDialogState
 
   @override
   void dispose() {
+    if (_imageStream != null && _imageListener != null) {
+      _imageStream!.removeListener(_imageListener!);
+    }
     _transform.dispose();
     super.dispose();
+  }
+
+  void _clearImageStream() {
+    if (_imageStream != null && _imageListener != null) {
+      _imageStream!.removeListener(_imageListener!);
+    }
+    _imageStream = null;
+    _imageListener = null;
+  }
+
+  void _resolveDecodedSize(ImageProvider provider) {
+    _clearImageStream();
+    final ImageStream stream = provider.resolve(ImageConfiguration.empty);
+    final ImageStreamListener listener = ImageStreamListener(
+      (ImageInfo info, bool _) {
+        final Size next = Size(
+          info.image.width / info.scale,
+          info.image.height / info.scale,
+        );
+        if (!mounted || next == _decodedImageSize) return;
+        setState(() => _decodedImageSize = next);
+      },
+      onError: (_, __) {},
+    );
+    _imageStream = stream;
+    _imageListener = listener;
+    stream.addListener(listener);
   }
 
   Future<void> _loadCurrent() async {
     final int epoch = ++_loadEpoch;
     final AssetEntity asset = _current;
+    _clearImageStream();
     _meta = widget.metaCache[asset.id];
     _file = null;
     _fallbackThumb = null;
+    _decodedImageSize = asset.width > 0 && asset.height > 0
+        ? Size(asset.width.toDouble(), asset.height.toDouble())
+        : null;
     if (mounted) setState(() {});
 
     File? file;
@@ -176,12 +217,49 @@ class _ImagePickerLightboxDialogState
       _fallbackThumb = thumb;
       _meta = meta;
     });
+    if (_decodedImageSize == null) {
+      if (file != null) {
+        _resolveDecodedSize(FileImage(file));
+      } else if (thumb != null) {
+        _resolveDecodedSize(MemoryImage(thumb));
+      }
+    }
   }
 
-  void _setScale(double next) {
-    final double clamped = next.clamp(1.0, 3.0);
-    setState(() => _scale = clamped);
-    _transform.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+  Size? get _effectiveImageSize {
+    if (_decodedImageSize != null && !_decodedImageSize!.isEmpty) {
+      return _decodedImageSize;
+    }
+    final AssetEntity asset = _current;
+    if (asset.width > 0 && asset.height > 0) {
+      return Size(asset.width.toDouble(), asset.height.toDouble());
+    }
+    return null;
+  }
+
+  ({double maxScale, double doubleTapScale}) _zoomScales(Size viewportSize) {
+    final Size? img = _effectiveImageSize;
+    if (img == null || viewportSize.isEmpty) {
+      return (maxScale: 5.0, doubleTapScale: 2.5);
+    }
+    return computeImageZoomScales(
+      imageSize: img,
+      viewportSize: viewportSize,
+    );
+  }
+
+  void _setScale(double next, {Offset? focalPoint}) {
+    final double maxScale = _zoomScales(_viewportSize).maxScale;
+    final double clamped = next.clamp(1.0, maxScale).toDouble();
+    final Matrix4 matrix = computeAnchoredZoomMatrix(
+      current: _transform.value,
+      nextScale: clamped,
+      maxScale: maxScale,
+      viewportSize: _viewportSize,
+      focalPoint: focalPoint,
+    );
+    _transform.value = matrix;
+    setState(() => _scale = matrix.getMaxScaleOnAxis());
   }
 
   void _step(int delta) {
@@ -288,46 +366,77 @@ class _ImagePickerLightboxDialogState
                     width: double.infinity,
                     constraints: const BoxConstraints(minHeight: 320),
                     color: tokens.imageScrim.withValues(alpha: 0.92),
-                    child: Listener(
-                      onPointerSignal: (PointerSignalEvent event) {
-                        if (event is PointerScrollEvent) {
-                          final double delta =
-                              event.scrollDelta.dy < 0 ? 0.2 : -0.2;
-                          _setScale(_scale + delta);
+                    child: LayoutBuilder(
+                      builder:
+                          (BuildContext context, BoxConstraints constraints) {
+                        final Size nextViewport = constraints.biggest;
+                        if (nextViewport != _viewportSize) {
+                          _viewportSize = nextViewport;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) setState(() {});
+                          });
                         }
-                      },
-                      child: RightClickBackRegion(
-                        behavior: RightClickBackBehavior.allowCanvas,
-                        child: InteractiveViewer(
-                          transformationController: _transform,
-                          minScale: 1.0,
-                          maxScale: 3.0,
-                          child: Center(
-                            child: _file != null
-                                ? Image.file(
-                                    _file!,
-                                    fit: BoxFit.contain,
-                                    gaplessPlayback: true,
-                                    errorBuilder: (_, __, ___) => Icon(
-                                      Icons.broken_image_outlined,
-                                      size: 48,
-                                      color: tokens.onImage,
-                                    ),
-                                  )
-                                : _fallbackThumb != null
-                                    ? Image.memory(
-                                        _fallbackThumb!,
-                                        fit: BoxFit.contain,
-                                      )
-                                    : Icon(
-                                        Icons.image_outlined,
-                                        size: 48,
-                                        color: tokens.onImage
-                                            .withValues(alpha: 0.7),
-                                      ),
+                        final ({double maxScale, double doubleTapScale})
+                            scales = _zoomScales(nextViewport);
+                        return Listener(
+                          onPointerSignal: (PointerSignalEvent event) {
+                            if (event is PointerScrollEvent) {
+                              final double factor =
+                                  event.scrollDelta.dy < 0 ? 1.2 : 1 / 1.2;
+                              _setScale(_scale * factor,
+                                  focalPoint: event.localPosition);
+                            }
+                          },
+                          child: RightClickBackRegion(
+                            behavior: RightClickBackBehavior.allowCanvas,
+                            child: GestureDetector(
+                              onDoubleTapDown: (TapDownDetails details) =>
+                                  _doubleTapLocalPosition =
+                                      details.localPosition,
+                              onDoubleTap: () => _setScale(
+                                _scale > 1.01 ? 1.0 : scales.doubleTapScale,
+                                focalPoint: _doubleTapLocalPosition,
+                              ),
+                              child: InteractiveViewer(
+                                transformationController: _transform,
+                                minScale: 1.0,
+                                maxScale: scales.maxScale,
+                                onInteractionEnd: (_) {
+                                  final double current =
+                                      _transform.value.getMaxScaleOnAxis();
+                                  if (mounted) {
+                                    setState(() => _scale = current);
+                                  }
+                                },
+                                child: Center(
+                                  child: _file != null
+                                      ? Image.file(
+                                          _file!,
+                                          fit: BoxFit.contain,
+                                          gaplessPlayback: true,
+                                          errorBuilder: (_, __, ___) => Icon(
+                                            Icons.broken_image_outlined,
+                                            size: 48,
+                                            color: tokens.onImage,
+                                          ),
+                                        )
+                                      : _fallbackThumb != null
+                                          ? Image.memory(
+                                              _fallbackThumb!,
+                                              fit: BoxFit.contain,
+                                            )
+                                          : Icon(
+                                              Icons.image_outlined,
+                                              size: 48,
+                                              color: tokens.onImage
+                                                  .withValues(alpha: 0.7),
+                                            ),
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -383,9 +492,10 @@ class _ImagePickerLightboxDialogState
                         children: <Widget>[
                           IconButton(
                             tooltip: '缩小',
-                            onPressed: _scale <= 1.0
+                            onPressed: _scale <= 1.01
                                 ? null
-                                : () => _setScale(_scale - 0.25),
+                                : () => _setScale(
+                                    math.min(_scale - 0.25, _scale / 1.25)),
                             icon: const Icon(Icons.remove_rounded, size: 18),
                           ),
                           Text(
@@ -402,9 +512,11 @@ class _ImagePickerLightboxDialogState
                           ),
                           IconButton(
                             tooltip: '放大',
-                            onPressed: _scale >= 3.0
-                                ? null
-                                : () => _setScale(_scale + 0.25),
+                            onPressed:
+                                _scale >= _zoomScales(_viewportSize).maxScale - 0.01
+                                    ? null
+                                    : () => _setScale(
+                                        math.max(_scale + 0.25, _scale * 1.25)),
                             icon: const Icon(Icons.add_rounded, size: 18),
                           ),
                           TextButton(

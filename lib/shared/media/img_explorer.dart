@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -16,6 +17,74 @@ import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
 const _ink = Colors.white;
 const _backdrop = Colors.black;
 const _placeholder = Color(0xFF1B1B1F);
+
+/// 根据图片与视口尺寸计算缩放上限和双击目标倍率。
+///
+/// 长图在 `BoxFit.contain` 下初始短边极窄，固定 `2.5x`/`5x` 会导致放大后依然无法阅读；
+/// 按视口短边补足双击倍率，并按铺满视口所需倍率放宽最大缩放上限。
+({double maxScale, double doubleTapScale}) computeImageZoomScales({
+  required Size imageSize,
+  required Size viewportSize,
+  double defaultMaxScale = 5.0,
+  double defaultDoubleTapScale = 2.5,
+  double maxScaleCap = 200.0,
+}) {
+  if (imageSize.isEmpty || viewportSize.isEmpty) {
+    return (
+      maxScale: defaultMaxScale,
+      doubleTapScale: defaultDoubleTapScale,
+    );
+  }
+  final fitted =
+      applyBoxFit(BoxFit.contain, imageSize, viewportSize).destination;
+  if (fitted.width <= 0 || fitted.height <= 0) {
+    return (
+      maxScale: defaultMaxScale,
+      doubleTapScale: defaultDoubleTapScale,
+    );
+  }
+  final fillWidthScale = viewportSize.width / fitted.width;
+  final fillHeightScale = viewportSize.height / fitted.height;
+  final coverScale = math.max(fillWidthScale, fillHeightScale);
+  final maxScale = math
+      .max(defaultMaxScale, coverScale * 2.5)
+      .clamp(defaultMaxScale, maxScaleCap)
+      .toDouble();
+  final targetSpan = math.min(viewportSize.width, viewportSize.height);
+  final fitSpanScale = targetSpan / fitted.shortestSide;
+  final doubleTapScale = math
+      .max(defaultDoubleTapScale, fitSpanScale)
+      .clamp(defaultDoubleTapScale, maxScale)
+      .toDouble();
+  return (maxScale: maxScale, doubleTapScale: doubleTapScale);
+}
+
+/// 计算围绕视口内指定锚点缩放到目标倍率后的变换矩阵，并将平移限制在视口边界内。
+Matrix4 computeAnchoredZoomMatrix({
+  required Matrix4 current,
+  required double nextScale,
+  required double maxScale,
+  required Size viewportSize,
+  Offset? focalPoint,
+}) {
+  final clamped = nextScale.clamp(1.0, maxScale).toDouble();
+  if (clamped <= 1.001) return Matrix4.identity();
+  final w = viewportSize.width;
+  final h = viewportSize.height;
+  final oldScale = current.getMaxScaleOnAxis();
+  if (w <= 0 || h <= 0 || oldScale <= 0) {
+    return Matrix4.diagonal3Values(clamped, clamped, 1.0);
+  }
+  final tx = current.storage[12];
+  final ty = current.storage[13];
+  final focal = focalPoint ?? Offset(w / 2, h / 2);
+  final cx = (focal.dx - tx) / oldScale;
+  final cy = (focal.dy - ty) / oldScale;
+  final newTx = (focal.dx - cx * clamped).clamp(w * (1 - clamped), 0.0);
+  final newTy = (focal.dy - cy * clamped).clamp(h * (1 - clamped), 0.0);
+  return Matrix4.diagonal3Values(clamped, clamped, 1.0)
+    ..setTranslationRaw(newTx, newTy, 0.0);
+}
 
 /// 图片由 Hero 展开/回缩，背景与控件单独淡入淡出。
 class ImageExplorerRoute extends PageRouteBuilder<void> {
@@ -711,6 +780,7 @@ class _ExplorerImageState extends State<_ExplorerImage>
       vsync: this, duration: const Duration(milliseconds: 180));
   VoidCallback? _zoomListener;
   String? _reported;
+  Size _viewportSize = Size.zero;
 
   @override
   void didUpdateWidget(covariant _ExplorerImage oldWidget) {
@@ -746,12 +816,29 @@ class _ExplorerImageState extends State<_ExplorerImage>
     });
   }
 
+  ({double maxScale, double doubleTapScale}) _zoomScales(
+      ExtendedImageState state) {
+    final info = state.extendedImageInfo;
+    if (info == null || _viewportSize.isEmpty) {
+      return (maxScale: 5.0, doubleTapScale: 2.5);
+    }
+    return computeImageZoomScales(
+      imageSize: Size(
+        info.image.width / info.scale,
+        info.image.height / info.scale,
+      ),
+      viewportSize: _viewportSize,
+    );
+  }
+
   void _doubleTap(ExtendedImageGestureState state) {
     if (_zoomListener != null) _zoom.removeListener(_zoomListener!);
     _zoom.stop();
     _zoom.reset();
+    final scales = _zoomScales(state.widget.extendedImageState);
     final begin = state.gestureDetails?.totalScale ?? 1.0;
-    final animation = Tween<double>(begin: begin, end: begin > 1 ? 1 : 2.5)
+    final animation = Tween<double>(
+            begin: begin, end: begin > 1.01 ? 1.0 : scales.doubleTapScale)
         .animate(CurvedAnimation(parent: _zoom, curve: Curves.easeOut));
     final position = state.pointerDownPosition;
     _zoomListener = () => state.handleDoubleTap(
@@ -760,74 +847,86 @@ class _ExplorerImageState extends State<_ExplorerImage>
     _zoom.forward();
   }
 
-  GestureConfig _gestureConfig(ExtendedImageState _) => GestureConfig(
-        // 翻页由外层识别，避免图片将拖动中途转交给分页器。
-        inPageView: false,
-        reverseMousePointerScrollDirection: true,
-        initialScale: 1,
-        minScale: 1,
-        maxScale: 5,
-      );
+  GestureConfig _gestureConfig(ExtendedImageState state) {
+    final scales = _zoomScales(state);
+    return GestureConfig(
+      // 翻页由外层识别，避免图片将拖动中途转交给分页器。
+      inPageView: false,
+      reverseMousePointerScrollDirection: true,
+      initialScale: 1,
+      minScale: 1,
+      maxScale: scales.maxScale,
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: ExtendedImage.network(
-          widget.url,
-          cache: true,
-          fit: BoxFit.contain,
-          mode: ExtendedImageMode.gesture,
-          extendedImageGestureKey: widget.gestureKey,
-          handleLoadingProgress: true,
-          initGestureConfigHandler: _gestureConfig,
-          onDoubleTap: _doubleTap,
-          loadStateChanged: (state) {
-            switch (state.extendedImageLoadState) {
-              case LoadState.completed:
-                _report(state);
-                return null;
-              case LoadState.failed:
-                if (widget.isOriginal && widget.url != widget.preview) {
-                  _report(state, failed: true);
-                  return _preview();
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          _viewportSize = constraints.hasBoundedWidth &&
+                  constraints.hasBoundedHeight
+              ? constraints.biggest
+              : MediaQuery.sizeOf(context);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: ExtendedImage.network(
+              widget.url,
+              cache: true,
+              fit: BoxFit.contain,
+              mode: ExtendedImageMode.gesture,
+              extendedImageGestureKey: widget.gestureKey,
+              handleLoadingProgress: true,
+              initGestureConfigHandler: _gestureConfig,
+              onDoubleTap: _doubleTap,
+              loadStateChanged: (state) {
+                switch (state.extendedImageLoadState) {
+                  case LoadState.completed:
+                    _report(state);
+                    return null;
+                  case LoadState.failed:
+                    if (widget.isOriginal && widget.url != widget.preview) {
+                      _report(state, failed: true);
+                      return _preview();
+                    }
+                    return Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.broken_image_outlined,
+                            color: _ink, size: 40),
+                        const SizedBox(height: 12),
+                        const Text('图片加载失败', style: TextStyle(color: _ink)),
+                        TextButton(
+                          onPressed: () {
+                            _reported = null;
+                            state.reLoadImage();
+                          },
+                          child: const Text('重新加载'),
+                        ),
+                      ]),
+                    );
+                  case LoadState.loading:
+                    // 原图下载期间保持预览图可看、可缩放，不在图片中央覆盖进度。
+                    if (widget.url != widget.preview) return _preview();
+                    final progress = state.loadingProgress;
+                    final total = progress?.expectedTotalBytes;
+                    final value = total != null && total > 0
+                        ? (progress!.cumulativeBytesLoaded / total)
+                            .clamp(0.0, 1.0)
+                        : null;
+                    return Center(
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                            value: value,
+                            strokeWidth: 1.5,
+                            color: _ink.withValues(alpha: .5)),
+                      ),
+                    );
                 }
-                return Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Icon(Icons.broken_image_outlined,
-                        color: _ink, size: 40),
-                    const SizedBox(height: 12),
-                    const Text('图片加载失败', style: TextStyle(color: _ink)),
-                    TextButton(
-                      onPressed: () {
-                        _reported = null;
-                        state.reLoadImage();
-                      },
-                      child: const Text('重新加载'),
-                    ),
-                  ]),
-                );
-              case LoadState.loading:
-                // 原图下载期间保持预览图可看、可缩放，不在图片中央覆盖进度。
-                if (widget.url != widget.preview) return _preview();
-                final progress = state.loadingProgress;
-                final total = progress?.expectedTotalBytes;
-                final value = total != null && total > 0
-                    ? (progress!.cumulativeBytesLoaded / total).clamp(0.0, 1.0)
-                    : null;
-                return Center(
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                        value: value,
-                        strokeWidth: 1.5,
-                        color: _ink.withValues(alpha: .5)),
-                  ),
-                );
-            }
-          },
-        ),
+              },
+            ),
+          );
+        },
       );
 
   Widget _preview() => ExtendedImage.network(
