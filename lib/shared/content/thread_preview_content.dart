@@ -64,7 +64,7 @@ class ThreadPreviewExcerpt extends StatelessWidget {
   }
 }
 
-/// 图片和视频按原始顺序展示；固定 3 列等宽等高，1 张占 1 列不拉伸、2 张占 2 列、3 张占满。
+/// 图片和视频按原始顺序展示；最多 3 列，按数量等分并占满横向空间，除竖屏视频外保持 16:9 比例。
 class ThreadPreviewMedia extends StatelessWidget {
   const ThreadPreviewMedia(
       {super.key, required this.contents, required this.threadId});
@@ -91,79 +91,83 @@ class ThreadPreviewMedia extends StatelessWidget {
   static bool hasContent(List<TiebaPostContent> contents) =>
       contents.any(_isMedia);
 
+  static double _aspectRatioOf(TiebaPostContent content) {
+    if (content is TiebaVideoContent) {
+      final double? ratio = videoAspectRatioOf(content.width, content.height);
+      if (ratio != null && ratio < 1) {
+        return normalizeVideoAspectRatio(ratio);
+      }
+    }
+    return 16 / 9;
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<TiebaPostContent> media = contents.where(_isMedia).toList();
-    final List<TiebaImageContent> images = contents
-        .whereType<TiebaImageContent>()
-        .where(_usableImage)
-        .toList();
+    final List<TiebaImageContent> images =
+        contents.whereType<TiebaImageContent>().where(_usableImage).toList();
     final TiebananaTokens tokens = TiebananaTokens.of(context);
-    final double thumbHeight =
-        MediaQuery.sizeOf(context).width < 720 ? 88 : 106;
+    final int visibleCount = media.length > _limit ? _limit : media.length;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        for (int i = 0; i < _limit; i++) ...<Widget>[
+        for (int i = 0; i < visibleCount; i++) ...<Widget>[
           if (i > 0) const SizedBox(width: TiebananaMetrics.gapSm),
           Expanded(
-            child: i < media.length
-                ? SizedBox(
-                    key: ValueKey<String>('thread-media-slot-$i'),
-                    height: thumbHeight,
-                    child: ClipRRect(
-                      borderRadius: TiebananaMetrics.brSm,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: <Widget>[
-                          if (media[i] case final TiebaImageContent image)
-                            Thumbnail(
-                              imgs: images.map((c) => c.displaySrc).toList(),
-                              imgsOriginSrc:
-                                  images.map((c) => c.originalSrc).toList(),
-                              controller: ExtendedPageController(
-                                  initialPage: images.indexOf(image)),
-                              img: image.displaySrc,
-                              animated: image.isAnimated,
-                              gifBadgeMargin: EdgeInsets.only(
-                                right: TiebananaMetrics.gapXs,
-                                bottom: TiebananaMetrics.gapXs +
-                                    (i == _limit - 1 && media.length > _limit
-                                        ? 18
-                                        : 0),
-                              ),
-                              padding: EdgeInsets.zero,
-                              radius: TiebananaMetrics.radiusSm,
-                            )
-                          else
-                            _VideoPreview(
-                                content: media[i], threadId: threadId),
-                          if (i == _limit - 1 && media.length > _limit)
-                            Positioned(
-                              right: TiebananaMetrics.gapXs,
-                              bottom: TiebananaMetrics.gapXs,
-                              child: IgnorePointer(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: TiebananaMetrics.gapXs,
-                                      vertical: 1),
-                                  decoration: BoxDecoration(
-                                      color: tokens.accentFill,
-                                      borderRadius: TiebananaMetrics.brXs),
-                                  child: Text('${media.length}',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(color: tokens.accentOn)),
-                                ),
-                              ),
-                            ),
-                        ],
+            child: ClipRRect(
+              key: ValueKey<String>('thread-media-slot-$i'),
+              borderRadius: TiebananaMetrics.brSm,
+              child: AspectRatio(
+                aspectRatio: _aspectRatioOf(media[i]),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    if (media[i] case final TiebaImageContent image)
+                      Thumbnail(
+                        imgs: images.map((c) => c.displaySrc).toList(),
+                        imgsOriginSrc:
+                            images.map((c) => c.originalSrc).toList(),
+                        controller: ExtendedPageController(
+                            initialPage: images.indexOf(image)),
+                        img: image.displaySrc,
+                        animated: image.isAnimated,
+                        gifBadgeMargin: EdgeInsets.only(
+                          right: TiebananaMetrics.gapXs,
+                          bottom: TiebananaMetrics.gapXs +
+                              (i == _limit - 1 && media.length > _limit
+                                  ? 18
+                                  : 0),
+                        ),
+                        padding: EdgeInsets.zero,
+                        radius: TiebananaMetrics.radiusSm,
+                      )
+                    else
+                      _VideoPreview(content: media[i], threadId: threadId),
+                    if (i == _limit - 1 && media.length > _limit)
+                      Positioned(
+                        right: TiebananaMetrics.gapXs,
+                        bottom: TiebananaMetrics.gapXs,
+                        child: IgnorePointer(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: TiebananaMetrics.gapXs,
+                                vertical: 1),
+                            decoration: BoxDecoration(
+                                color: tokens.accentFill,
+                                borderRadius: TiebananaMetrics.brXs),
+                            child: Text('${media.length}',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.copyWith(color: tokens.accentOn)),
+                          ),
+                        ),
                       ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
+                  ],
+                ),
+              ),
+            ),
           ),
         ],
       ],

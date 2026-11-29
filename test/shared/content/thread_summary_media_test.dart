@@ -111,7 +111,7 @@ void main() {
     });
 
     for (final count in [1, 2, 3, 4]) {
-      testWidgets('媒体固定3列等宽等高不拉伸 ${feed ? "卡片流" : "帖子流"} $count',
+      testWidgets('媒体横向占满且保持16:9 ${feed ? "卡片流" : "帖子流"} $count',
           (tester) async {
         final contents = <TiebaPostContent>[
           TiebaVideoContent(cover: 'https://example.com/cover.jpg'),
@@ -123,14 +123,15 @@ void main() {
         expect(find.byType(VideoPlayer), findsNothing);
         final mediaBox = tester.getSize(find.byType(ThreadPreviewMedia));
         final expectedCount = count > 3 ? 3 : count;
-        final expectedSlotWidth = (mediaBox.width - 16) / 3;
+        final expectedSlotWidth =
+            (mediaBox.width - (expectedCount - 1) * 8) / expectedCount;
         for (int i = 0; i < 3; i++) {
           final slot = find.byKey(ValueKey<String>('thread-media-slot-$i'));
           if (i < expectedCount) {
             expect(slot, findsOneWidget);
             final size = tester.getSize(slot);
             expect(size.width, closeTo(expectedSlotWidth, 0.5));
-            expect(size.height, closeTo(106, 0.5));
+            expect(size.width / size.height, closeTo(16 / 9, 0.01));
           } else {
             expect(slot, findsNothing);
           }
@@ -141,7 +142,21 @@ void main() {
     }
   }
 
-  testWidgets('单张竖屏视频缩略图也保持 1/3 列宽与恒定高度', (tester) async {
+  testWidgets('单张图片占满横向空间并保持16:9', (tester) async {
+    await mount(
+        tester,
+        summary([
+          TiebaImageContent(src: 'https://example.com/1.jpg'),
+        ]));
+    final mediaBox = tester.getSize(find.byType(ThreadPreviewMedia));
+    final slot = find.byKey(const ValueKey<String>('thread-media-slot-0'));
+    final size = tester.getSize(slot);
+    expect(size.width, closeTo(mediaBox.width, 0.5));
+    expect(size.width / size.height, closeTo(16 / 9, 0.01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('单张竖屏视频占满横向空间并按竖屏比例排版', (tester) async {
     await mount(
         tester,
         summary([
@@ -153,8 +168,23 @@ void main() {
     final mediaBox = tester.getSize(find.byType(ThreadPreviewMedia));
     final slot = find.byKey(const ValueKey<String>('thread-media-slot-0'));
     final size = tester.getSize(slot);
-    expect(size.width, closeTo((mediaBox.width - 16) / 3, 0.5));
-    expect(size.height, closeTo(106, 0.5));
+    expect(size.width, closeTo(mediaBox.width, 0.5));
+    expect(size.width / size.height, closeTo(9 / 16, 0.01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('横屏非16:9视频也占满横向空间并保持16:9', (tester) async {
+    await mount(
+        tester,
+        summary([
+          TiebaVideoContent(
+              cover: 'https://example.com/cover.jpg', width: 800, height: 600),
+        ]));
+    final mediaBox = tester.getSize(find.byType(ThreadPreviewMedia));
+    final slot = find.byKey(const ValueKey<String>('thread-media-slot-0'));
+    final size = tester.getSize(slot);
+    expect(size.width, closeTo(mediaBox.width, 0.5));
+    expect(size.width / size.height, closeTo(16 / 9, 0.01));
     expect(tester.takeException(), isNull);
   });
 

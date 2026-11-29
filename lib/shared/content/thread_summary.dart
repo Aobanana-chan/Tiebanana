@@ -353,7 +353,7 @@ class ThreadSummary extends StatelessWidget {
                 ),
               ],
             ],
-            //缩略图（最多三张，固定 3 列等宽等高）
+            //缩略图（最多三张，按数量横向铺满）
             if (hasMedia) ...<Widget>[
               const SizedBox(height: TiebananaMetrics.gapSm),
               ThreadPreviewMedia(contents: firstPostContent, threadId: tid),

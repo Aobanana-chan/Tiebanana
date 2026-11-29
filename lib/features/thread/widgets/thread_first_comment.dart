@@ -16,7 +16,7 @@ import 'package:tiebanana/features/thread/widgets/thread_poll_card.dart';
 ///
 /// 对应概念图 `design/mockups/thread.html` 的 `.p1`：
 /// 标题 → 头像 · 作者 · 更多 → 通栏正文。头像位于作者行，正文通栏展示。
-/// 桌面端将附图收成固定 2 列网格，点击进入支持滚轮缩放 / Esc / 方向键的灯箱。
+/// 桌面端单张附图占满横向，多张收成 2 列网格；点击进入支持滚轮缩放 / Esc / 方向键的灯箱。
 class ThreadFirstComment extends StatelessWidget {
   final TiebaThreadPagePost postMain;
   final TiebaAuthor author;
@@ -345,7 +345,7 @@ class _FooterBtn extends StatelessWidget {
   }
 }
 
-/// 桌面端首楼固定 2 列配图网格：点击在灯箱中查看，支持滚轮缩放 / Esc / 左右键切图。
+/// 桌面端首楼附图：单图占满横向，多图固定 2 列网格；点击在灯箱中查看，支持滚轮缩放 / Esc / 左右键切图。
 class _DesktopPhotoGrid extends StatelessWidget {
   const _DesktopPhotoGrid({
     required this.images,
@@ -356,6 +356,15 @@ class _DesktopPhotoGrid extends StatelessWidget {
   final List<TiebaImageContent> images;
   final List<String> allImgs;
   final List<String> allOrgImgs;
+
+  static double? _aspectRatioOf(TiebaImageContent image) {
+    final List<String> parts = (image.bsize ?? '').split(',');
+    if (parts.length != 2) return null;
+    final double? w = double.tryParse(parts[0].trim());
+    final double? h = double.tryParse(parts[1].trim());
+    if (w == null || h == null || w <= 0 || h <= 0) return null;
+    return w / h;
+  }
 
   void _openLightbox(BuildContext context, TiebaImageContent image) {
     final List<String> urls = allImgs.isNotEmpty
@@ -381,8 +390,13 @@ class _DesktopPhotoGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
-    final int rows = (images.length / 2).ceil();
     final int picSetting = Global.setting.pictureLoadSetting ?? 0;
+
+    if (images.length == 1) {
+      return _buildSingleCell(context, tokens, images.first, picSetting);
+    }
+
+    final int rows = (images.length / 2).ceil();
 
     return Column(
       children: <Widget>[
@@ -408,6 +422,51 @@ class _DesktopPhotoGrid extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+
+  Widget _buildSingleCell(
+    BuildContext context,
+    TiebananaTokens tokens,
+    TiebaImageContent image,
+    int picSetting,
+  ) {
+    final String url = picSetting == 2 ? image.originalSrc : image.lowFlowSrc;
+    final double placeholderRatio = _aspectRatioOf(image) ?? (16 / 9);
+    return MouseRegion(
+      key: const ValueKey<String>('first-photo-single'),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => _openLightbox(context, image),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            width: double.infinity,
+            color: tokens.fill,
+            child: ExtendedImage.network(
+              url.isEmpty ? image.displaySrc : url,
+              width: double.infinity,
+              fit: BoxFit.fitWidth,
+              cache: true,
+              loadStateChanged: (ExtendedImageState state) {
+                if (state.extendedImageLoadState == LoadState.loading) {
+                  return AspectRatio(aspectRatio: placeholderRatio);
+                }
+                if (state.extendedImageLoadState == LoadState.failed) {
+                  return AspectRatio(
+                    aspectRatio: placeholderRatio,
+                    child: Center(
+                      child: Icon(Icons.image_not_supported_outlined,
+                          color: tokens.textTertiary),
+                    ),
+                  );
+                }
+                return null;
+              },
+            ),
+          ),
+        ),
+      ),
     );
   }
 
