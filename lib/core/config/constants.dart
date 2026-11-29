@@ -22,9 +22,9 @@ const String TIEBA_EMOJI =
 const String TIEBA_KUMA_EMOJI =
     "https://gsp0.baidu.com/5aAHeD3nKhI2p27j8IqW0jdnxx1xbK/tb/editor/images/bearchildren/";
 
-///服务中心
+/// 官方贴吧客户端使用的 HTTPS 帮助中心。
 const String SERVICE_CENTER =
-    "https://tieba.baidu.com/n/apage-runtime/page/ueg_service_center";
+    'https://ufosdk.baidu.com/ufosdk/helpCenter/qtbMBmwrIBtM25TGeonQxQ%3D%3D';
 
 const Map<String, String> emojiFileMapping = {
   "image_emoticon": "呵呵",

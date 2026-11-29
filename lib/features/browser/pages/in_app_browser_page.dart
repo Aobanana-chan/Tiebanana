@@ -1,6 +1,7 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_inappwebview/flutter_inappwebview.dart'
-    show InAppWebViewController, UserScript, WebViewEnvironment;
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' as inapp;
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
@@ -24,17 +25,17 @@ class InAppBrowserPage extends StatefulWidget {
     this.title,
     this.onOpenInBrowser,
     this.prepareWindowsEnvironment,
-    this.windowsInitialUserScript,
-    this.onWindowsWebViewCreated,
+    this.initialUserScript,
+    this.onWebViewCreated,
   });
 
   final String initialUrl;
   final WebViewNavigationHandler onNavigation;
   final String? title;
   final VoidCallback? onOpenInBrowser;
-  final Future<WebViewEnvironment> Function()? prepareWindowsEnvironment;
-  final UserScript? windowsInitialUserScript;
-  final ValueChanged<InAppWebViewController>? onWindowsWebViewCreated;
+  final Future<inapp.WebViewEnvironment> Function()? prepareWindowsEnvironment;
+  final inapp.UserScript? initialUserScript;
+  final ValueChanged<inapp.InAppWebViewController>? onWebViewCreated;
 
   @override
   State<InAppBrowserPage> createState() => _InAppBrowserPageState();
@@ -49,7 +50,7 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
   void initState() {
     super.initState();
     _title = widget.title;
-    if (isWindows) return;
+    if (isWindows || widget.initialUserScript != null) return;
     _controller = WebViewController()
       ..setBackgroundColor(Colors.white)
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -67,12 +68,54 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
     } catch (_) {
       return;
     }
-    final String text = title?.trim() ?? '';
+    _setTitle(title);
+  }
+
+  void _setTitle(String? title) {
+    final text = title?.trim() ?? '';
     if (!mounted || text.isEmpty || text == _title) {
       return;
     }
     setState(() => _title = text);
   }
+
+  /// Use the native document-start script facility on mobile when the page
+  /// needs to forward its own controls to the app.
+  Widget _scriptedMobileBrowser(inapp.UserScript script) => inapp.InAppWebView(
+        initialUserScripts: UnmodifiableListView([script]),
+        initialSettings: inapp.InAppWebViewSettings(
+          useShouldOverrideUrlLoading: true,
+          supportMultipleWindows: true,
+        ),
+        onWebViewCreated: (controller) async {
+          widget.onWebViewCreated?.call(controller);
+          await controller.loadUrl(
+            urlRequest: inapp.URLRequest(url: inapp.WebUri(widget.initialUrl)),
+          );
+        },
+        onTitleChanged: (_, title) => _setTitle(title),
+        shouldOverrideUrlLoading: (_, action) async {
+          if (action.isForMainFrame == false) {
+            return inapp.NavigationActionPolicy.ALLOW;
+          }
+          final url = action.request.url;
+          return url != null &&
+                  mounted &&
+                  await widget.onNavigation(context, url.toString())
+              ? inapp.NavigationActionPolicy.ALLOW
+              : inapp.NavigationActionPolicy.CANCEL;
+        },
+        onCreateWindow: (controller, action) async {
+          final url = action.request.url;
+          if (url != null &&
+              mounted &&
+              await widget.onNavigation(context, url.toString()) &&
+              mounted) {
+            await controller.loadUrl(urlRequest: inapp.URLRequest(url: url));
+          }
+          return false;
+        },
+      );
 
   Future<NavigationDecision> _onNavigationRequest(
       NavigationRequest request) async {
@@ -96,19 +139,22 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
     final Uri? uri = Uri.tryParse(widget.initialUrl);
     final String fallbackTitle =
         uri != null && uri.host.isNotEmpty ? uri.host : '浏览器';
+    final script = widget.initialUserScript;
     final browser = isWindows
         ? WindowsWebView(
             url: widget.initialUrl,
             onNavigation: (url) => widget.onNavigation(context, url),
             onOpenInBrowser: widget.onOpenInBrowser,
             prepareEnvironment: widget.prepareWindowsEnvironment,
-            initialUserScript: widget.windowsInitialUserScript,
-            onWebViewCreated: widget.onWindowsWebViewCreated,
+            initialUserScript: script,
+            onWebViewCreated: widget.onWebViewCreated,
             onTitle: (title) {
               if (mounted) setState(() => _title = title);
             },
           )
-        : WebViewWidget(controller: _controller);
+        : script != null
+            ? _scriptedMobileBrowser(script)
+            : WebViewWidget(controller: _controller);
     return Scaffold(
       backgroundColor: tokens.surface,
       appBar: AppBar(

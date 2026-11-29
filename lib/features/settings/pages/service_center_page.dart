@@ -11,17 +11,16 @@ import 'package:tiebanana/features/account/data/account_store.dart';
 import 'package:tiebanana/features/browser/pages/in_app_browser_page.dart';
 import 'package:tiebanana/features/settings/data/service_center_session.dart';
 
-const _tiebaHelpCenter =
-    'https://ufosdk.baidu.com/ufosdk/helpCenter/qtbMBmwrIBtM25TGeonQxQ%3D%3D';
 const _actionHandler = 'tiebananaSelfService';
+final _serviceCenterUri = Uri.parse(SERVICE_CENTER);
 
 final _selfServiceScript = UserScript(
   injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
   source: '''
 (() => {
-  if (window.top !== window || location.origin !== 'https://ufosdk.baidu.com' ||
+  if (window.top !== window || location.origin !== ${jsonEncode(_serviceCenterUri.origin)} ||
       decodeURIComponent(location.pathname) !==
-        '/ufosdk/helpCenter/qtbMBmwrIBtM25TGeonQxQ==') return;
+        ${jsonEncode(Uri.decodeComponent(_serviceCenterUri.path))}) return;
   const actions = new Map([
     ['举报记录', 'reports'], ['删贴回收站', 'recycle'], ['删帖回收站', 'recycle'],
     ['账号管理', 'account'], ['封号申诉', 'appeal'],
@@ -102,9 +101,6 @@ class ServiceCenterPage extends StatelessWidget {
         _ => null,
       };
     }
-    if (!isWindows && action != 'reports') {
-      return AppUtil.handleWebViewNavigation(context, url);
-    }
     if (action == null &&
         (uri.isScheme('tiebaapp') || uri.isScheme('com.baidu.tieba')) &&
         BrowserUrl.tiebaDeepLink(uri) == null) {
@@ -121,40 +117,37 @@ class ServiceCenterPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isWindows) {
-      return const InAppBrowserPage(
-        initialUrl: SERVICE_CENTER,
-        title: '服务中心',
-        onNavigation: _onNavigation,
-      );
-    }
-    final uri = Uri.parse(_tiebaHelpCenter);
+    InAppBrowserPage browser(BuildContext context, {Key? key}) =>
+        InAppBrowserPage(
+          key: key,
+          initialUrl: SERVICE_CENTER,
+          title: '服务中心',
+          onNavigation: _onNavigation,
+          onOpenInBrowser: () =>
+              AppUtil.openInSystemBrowser(context, _serviceCenterUri),
+          prepareWindowsEnvironment: ServiceCenterSession.prepare,
+          initialUserScript: _selfServiceScript,
+          onWebViewCreated: (controller) {
+            controller.addJavaScriptHandler(
+                handlerName: _actionHandler,
+                callback: (args) async {
+                  if (args.length != 1 || args.single is! String) return;
+                  final current = await controller.getUrl();
+                  if (context.mounted &&
+                      current != null &&
+                      current.isScheme('https') &&
+                      current.origin == _serviceCenterUri.origin &&
+                      current.path == _serviceCenterUri.path) {
+                    _handleAction(context, args.single as String);
+                  }
+                });
+          },
+        );
+    if (!isWindows) return browser(context);
     return ValueListenableBuilder<int>(
       valueListenable: AccountStore.changes,
-      builder: (context, revision, _) => InAppBrowserPage(
-        key: ValueKey(revision),
-        initialUrl: _tiebaHelpCenter,
-        title: '服务中心',
-        onNavigation: _onNavigation,
-        onOpenInBrowser: () => AppUtil.openInSystemBrowser(context, uri),
-        prepareWindowsEnvironment: ServiceCenterSession.prepare,
-        windowsInitialUserScript: _selfServiceScript,
-        onWindowsWebViewCreated: (controller) {
-          controller.addJavaScriptHandler(
-              handlerName: _actionHandler,
-              callback: (args) async {
-                if (args.length != 1 || args.single is! String) return;
-                final current = await controller.getUrl();
-                if (context.mounted &&
-                    current != null &&
-                    current.isScheme('https') &&
-                    current.origin == uri.origin &&
-                    current.path == uri.path) {
-                  _handleAction(context, args.single as String);
-                }
-              });
-        },
-      ),
+      builder: (context, revision, _) =>
+          browser(context, key: ValueKey(revision)),
     );
   }
 }
