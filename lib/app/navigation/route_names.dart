@@ -33,6 +33,7 @@ abstract class PageRouter {
   static const String viewHistory = "viewHistory";
   static const String themeChange = "themeChange";
   static const String serviceCenter = "serviceCenter";
+  static const String reportRecords = "reportRecords";
   static const String appSetting = "appSetting";
   static const String about = "about";
   static const String appUpdate = "appUpdate";
@@ -81,4 +82,11 @@ class ForumBroadcastRouteData {
   final String forumId;
   final String forumName;
   final String forumAvatar;
+}
+
+/// 举报记录页路由参数。
+class ReportRecordsRouteData {
+  const ReportRecordsRouteData({this.fromReport = false});
+
+  final bool fromReport;
 }

@@ -1440,6 +1440,28 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
             child: const Text('打开'),
           ),
         ),
+        if (Global.tiebaAPI is TiebaReportRecordApi)
+          _SettingItemRow(
+            title: '举报记录',
+            subtitle: '查看已提交举报的受理状态与处理结果',
+            trailing: OutlinedButton(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                PageRouter.reportRecords,
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: tokens.textSecondary,
+                side: BorderSide(color: tokens.line),
+                minimumSize: const Size(0, 28),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+                textStyle:
+                    const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+              ),
+              child: const Text('打开'),
+            ),
+          ),
       ],
     );
   }

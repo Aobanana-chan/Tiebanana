@@ -15,6 +15,7 @@ import 'package:tiebanana/features/account/pages/login_page.dart';
 import 'package:tiebanana/features/profile/pages/profile_edit_page.dart';
 import 'package:tiebanana/features/search/pages/search_page.dart';
 import 'package:tiebanana/features/settings/pages/service_center_page.dart';
+import 'package:tiebanana/features/moderation/pages/report_records_page.dart';
 import 'package:tiebanana/features/settings/pages/theme_change_page.dart';
 import 'package:tiebanana/features/thread/pages/thread_page.dart';
 import 'package:tiebanana/features/compose/pages/thread_compose_page.dart';
@@ -101,6 +102,12 @@ abstract class AppRouter {
     },
     "serviceCenter": (context) {
       return const ServiceCenterPage();
+    },
+    "reportRecords": (context) {
+      final Object? args = ModalRoute.of(context)?.settings.arguments;
+      return ReportRecordsPage(
+        fromReport: args is ReportRecordsRouteData && args.fromReport,
+      );
     },
     "appSetting": (context) {
       return const AppSettingPage();

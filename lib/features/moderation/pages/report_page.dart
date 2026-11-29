@@ -6,6 +6,7 @@ import 'package:tiebanana/features/account/data/account_store.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/app/navigation/app_page_route.dart';
 import 'package:tiebanana/features/media/pages/image_picker_page.dart';
+import 'package:tiebanana/features/moderation/pages/report_records_page.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 
@@ -276,7 +277,14 @@ class _ReportPageState extends State<ReportPage> {
               title: Text('举报${widget.target.label}'),
               leading: IconButton(
                   onPressed: _busy ? null : _leave,
-                  icon: const Icon(Icons.arrow_back))),
+                  icon: const Icon(Icons.arrow_back)),
+              actions: [
+                if (_api is TiebaReportRecordApi)
+                  TextButton(
+                    onPressed: _busy ? null : _openRecords,
+                    child: const Text('举报记录'),
+                  ),
+              ]),
           body: _loading
               ? const Center(child: CircularProgressIndicator())
               : _form == null
@@ -504,6 +512,14 @@ class _ReportPageState extends State<ReportPage> {
     }
   }
 
+  void _openRecords() {
+    Navigator.of(context).push(
+      appPageRoute<void>(
+        builder: (_) => const ReportRecordsPage(fromReport: true),
+      ),
+    );
+  }
+
   Widget _result() => Center(
       child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
@@ -515,6 +531,15 @@ class _ReportPageState extends State<ReportPage> {
             const SizedBox(height: 12),
             const Text('感谢你维护社区氛围。处理结果以官方审核为准。'),
             const SizedBox(height: 20),
-            FilledButton(onPressed: _leave, child: const Text('完成')),
+            Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (_api is TiebaReportRecordApi)
+                    OutlinedButton(
+                        onPressed: _openRecords, child: const Text('查看举报记录')),
+                  FilledButton(onPressed: _leave, child: const Text('完成')),
+                ]),
           ])));
 }

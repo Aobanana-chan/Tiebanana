@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/shared/widgets/app_toast.dart';
 import 'package:provider/provider.dart';
 import 'package:tiebanana/features/account/data/account_store.dart';
@@ -450,6 +451,14 @@ class _AppSettingPageState extends State<AppSettingPage> {
           showChevron: true,
           onTap: () => Navigator.pushNamed(context, PageRouter.serviceCenter),
         ),
+        if (Global.tiebaAPI is TiebaReportRecordApi)
+          SettingRow(
+            icon: Icons.flag_outlined,
+            title: '举报记录',
+            subtitle: '查看已提交举报的处理进度',
+            showChevron: true,
+            onTap: () => Navigator.pushNamed(context, PageRouter.reportRecords),
+          ),
         SettingRow(
           icon: Icons.info_outline_rounded,
           title: '关于',

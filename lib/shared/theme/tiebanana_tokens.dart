@@ -71,6 +71,12 @@ class TiebananaTokens extends ThemeExtension<TiebananaTokens> {
   Color get pollRedOnContainer =>
       _dark ? const Color(0xffffd6d8) : const Color(0xff8a1c24);
 
+  // 状态语义色（成功 / 进行中警告），随明暗模式自适应对比度。
+  Color get statusOk =>
+      _dark ? const Color(0xff6fd39b) : const Color(0xff1b7f4b);
+  Color get statusWarn =>
+      _dark ? const Color(0xfffbbf24) : const Color(0xffb45309);
+
   /// A 方向卡片的统一投影。卡片靠它 + 表面色差从染了主题色的底上浮起。
   List<BoxShadow> get cardShadow => <BoxShadow>[
         BoxShadow(
