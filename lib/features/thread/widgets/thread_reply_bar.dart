@@ -2,6 +2,8 @@ import 'package:extended_text_field/extended_text_field.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:tiebanana/core/diagnostics/app_log.dart';
+import 'package:tiebanana/features/thread/state/thread_reply_draft.dart';
+import 'package:tiebanana/shared/layout/app_breakpoints.dart';
 import 'package:tiebanana/shared/widgets/adaptive_panel.dart';
 import 'package:tiebanana/shared/widgets/app_toast.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -46,6 +48,7 @@ class ThreadReplyBar extends StatelessWidget {
   final ThreadAgreeController? agreeController;
   final int storeCount;
   final bool initiallyStored;
+  final ThreadReplyDraftController? draft;
 
   const ThreadReplyBar({
     super.key,
@@ -57,18 +60,25 @@ class ThreadReplyBar extends StatelessWidget {
     this.agreeController,
     this.storeCount = 0,
     this.initiallyStored = false,
+    this.draft,
   });
 
   void _openReply(BuildContext context) {
+    final ThreadReplyDraftController? d = draft;
+    final bool hasTarget = d?.hasTarget ?? false;
     showReplyPanel(
       context,
       (BuildContext context) => ReplyBottomSheet(
-        replyText: replyText,
+        replyText: hasTarget ? (d!.targetReplyText ?? '') : replyText,
+        targetName: hasTarget ? d!.targetAuthorName : null,
+        targetMeta: hasTarget ? d!.targetMeta : null,
         threadTitle: replyText,
         kw: kw,
         fid: fid,
         tid: tid,
-        isReplyThread: true,
+        floorId: hasTarget ? d!.targetFloor!.id : null,
+        isReplyThread: !hasTarget,
+        draft: d,
       ),
     );
   }
@@ -117,9 +127,17 @@ class ThreadReplyBar extends StatelessWidget {
         child: Row(
           children: <Widget>[
             Expanded(
-              child: _ReplyEntryPill(
-                onTap: () => _openReply(context),
-              ),
+              child: draft == null
+                  ? _ReplyEntryPill(
+                      onTap: () => _openReply(context),
+                    )
+                  : ListenableBuilder(
+                      listenable: draft!,
+                      builder: (BuildContext context, _) => _ReplyEntryPill(
+                        onTap: () => _openReply(context),
+                        draft: draft,
+                      ),
+                    ),
             ),
             if (agreeController != null) ...<Widget>[
               const SizedBox(width: TiebananaMetrics.gapSm),
@@ -200,13 +218,26 @@ class InnerFloorReplyBar extends StatelessWidget {
 }
 
 class _ReplyEntryPill extends StatelessWidget {
-  const _ReplyEntryPill({required this.onTap});
+  const _ReplyEntryPill({required this.onTap, this.draft});
 
   final VoidCallback onTap;
+  final ThreadReplyDraftController? draft;
 
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final ThreadReplyDraftController? d = draft;
+    final bool hasDraft = d != null && (d.hasDraft || d.hasTarget);
+    final String preview = d?.previewText ?? '';
+    final String targetName = d?.targetAuthorName ?? '';
+    final String displayText = !hasDraft
+        ? '写回复…'
+        : (d.hasTarget
+            ? (preview.isEmpty
+                ? '回复 @$targetName（#${d.targetFloor?.floor ?? ''}）'
+                : '回复 @$targetName：$preview')
+            : preview);
+
     return Container(
       decoration: BoxDecoration(
         color: tokens.surface,
@@ -225,18 +256,42 @@ class _ReplyEntryPill extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: <Widget>[
-                  Icon(Icons.edit_outlined,
-                      size: 18, color: tokens.textSecondary),
+                  Icon(
+                    hasDraft ? Icons.edit_note_rounded : Icons.edit_outlined,
+                    size: 18,
+                    color: hasDraft ? tokens.primary : tokens.textSecondary,
+                  ),
                   const SizedBox(width: TiebananaMetrics.gapSm),
+                  if (hasDraft) ...<Widget>[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: tokens.primaryContainer,
+                        borderRadius: TiebananaMetrics.brPill,
+                      ),
+                      child: Text(
+                        '草稿',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.onPrimaryContainer,
+                              height: 1.1,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   Expanded(
                     child: Text(
-                      '写回复…',
+                      displayText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.copyWith(color: tokens.textTertiary),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: hasDraft
+                                ? tokens.textPrimary
+                                : tokens.textTertiary,
+                          ),
                     ),
                   ),
                   Icon(Icons.emoji_emotions_outlined,
@@ -327,6 +382,7 @@ class ReplyBottomSheet extends StatefulWidget {
   final bool isReplyThread;
   final String? floorId;
   final TiebaAuthor? replyUser;
+  final ThreadReplyDraftController? draft;
 
   const ReplyBottomSheet({
     super.key,
@@ -340,6 +396,7 @@ class ReplyBottomSheet extends StatefulWidget {
     required this.isReplyThread,
     this.floorId,
     this.replyUser,
+    this.draft,
   });
 
   @override
@@ -348,30 +405,45 @@ class ReplyBottomSheet extends StatefulWidget {
 
 class _ReplyBottomSheetState extends State<ReplyBottomSheet>
     with WidgetsBindingObserver {
-  final TextEditingController controller = TextEditingController();
+  late final TextEditingController controller;
   final FocusNode focusNode = FocusNode();
   late final ImageUploadProviderModel imagesUpload;
   bool emojiInputActive = false;
   bool imageInputActive = false;
+  bool _sending = false;
   final double _keyboardHeight = 267;
   double _lastKeyboardInset = 0;
   late bool _riskAcknowledged;
 
   bool get showCustomKeyBoard => emojiInputActive || imageInputActive;
+  bool get _useDraftTarget => widget.draft != null && widget.replyUser == null;
+  bool get _isReplyThread =>
+      _useDraftTarget ? !widget.draft!.hasTarget : widget.isReplyThread;
+  String? get _floorId =>
+      _useDraftTarget ? widget.draft!.targetFloor?.id : widget.floorId;
+  String? get _targetName =>
+      _useDraftTarget ? widget.draft!.targetAuthorName : widget.targetName;
+  String? get _targetMeta =>
+      _useDraftTarget ? widget.draft!.targetMeta : widget.targetMeta;
+  String get _replyText => _useDraftTarget
+      ? (widget.draft!.targetReplyText ?? '')
+      : widget.replyText;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    imagesUpload = ImageUploadProviderModel(widget.kw);
+    controller = widget.draft?.textController ?? TextEditingController();
+    imagesUpload = widget.draft?.uploads ?? ImageUploadProviderModel(widget.kw);
     controller.addListener(_onTextChanged);
+    widget.draft?.addListener(_onDraftChanged);
     _riskAcknowledged = !Global.setting.showPostingRiskWarning;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       await showPostingRiskWarning(
           context,
           OfficialTiebaTarget(
-              forumName: widget.kw, tid: widget.tid, pid: widget.floorId));
+              forumName: widget.kw, tid: widget.tid, pid: _floorId));
       if (!mounted) return;
       setState(() => _riskAcknowledged = true);
       focusNode.requestFocus();
@@ -382,14 +454,21 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     controller.removeListener(_onTextChanged);
-    controller.dispose();
+    widget.draft?.removeListener(_onDraftChanged);
+    if (widget.draft == null) {
+      controller.dispose();
+      imagesUpload.dispose();
+    }
     focusNode.dispose();
-    imagesUpload.dispose();
     super.dispose();
   }
 
   void _onTextChanged() {
-    setState(() {});
+    if (mounted) setState(() {});
+  }
+
+  void _onDraftChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -405,39 +484,7 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
   }
 
   void insertText(String text) {
-    final TextEditingValue value = controller.value;
-    final int start = value.selection.baseOffset;
-    int end = value.selection.extentOffset;
-    if (value.selection.isValid) {
-      String newText = '';
-      if (value.selection.isCollapsed) {
-        if (end > 0) {
-          newText += value.text.substring(0, end);
-        }
-        newText += text;
-        if (value.text.length > end) {
-          newText += value.text.substring(end, value.text.length);
-        }
-      } else {
-        newText = value.text.replaceRange(start, end, text);
-        end = start;
-      }
-
-      controller.value = value.copyWith(
-        text: newText,
-        selection: value.selection.copyWith(
-          baseOffset: end + text.length,
-          extentOffset: end + text.length,
-        ),
-      );
-    } else {
-      controller.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.fromPosition(
-          TextPosition(offset: text.length),
-        ),
-      );
-    }
+    insertTextIntoController(controller, text);
   }
 
   void _toggleImagePanel() {
@@ -483,11 +530,16 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
       },
     );
     if (action == true) {
-      controller.clear();
+      if (widget.draft != null) {
+        widget.draft!.clearAll();
+      } else {
+        controller.clear();
+      }
     }
   }
 
   Future<void> _send() async {
+    if (_sending) return;
     if (imagesUpload.hasPending) {
       Fluttertoast.showToast(msg: '请等待图片上传完成，或重试/移除失败图片');
       setState(() {
@@ -511,10 +563,13 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
       Fluttertoast.showToast(msg: '回复最多 2000 字');
       return;
     }
+    final bool isReplyThread = _isReplyThread;
+    final String? floorId = _floorId;
+    setState(() => _sending = true);
     try {
-      assert(!(widget.isReplyThread == false && widget.floorId == null));
+      assert(!(isReplyThread == false && floorId == null));
       late String msg;
-      if (widget.isReplyThread) {
+      if (isReplyThread) {
         msg = await Global.tiebaAPI.replyThread(
           text,
           widget.kw,
@@ -528,7 +583,7 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
           widget.kw,
           widget.fid,
           widget.tid,
-          widget.floorId!,
+          floorId!,
           photos: photos,
         );
       } else {
@@ -538,29 +593,31 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
           widget.kw,
           widget.fid,
           widget.tid,
-          widget.floorId!,
+          floorId!,
           replyUID: widget.replyUser!.id,
           photos: photos,
         );
       }
+      widget.draft?.clearAll();
       Fluttertoast.showToast(msg: msg.isNotEmpty ? msg : '发送成功');
       if (mounted) {
         Navigator.pop(context);
       }
-      replyEvents.sent(widget.tid,
-          pid: widget.isReplyThread ? null : widget.floorId);
+      replyEvents.sent(widget.tid, pid: isReplyThread ? null : floorId);
     } catch (e, stack) {
       AppLog.shared.error('publish.reply_failed', e, stack);
       if (!mounted) return;
       Fluttertoast.showToast(msg: e.toString());
+    } finally {
+      if (mounted) setState(() => _sending = false);
     }
   }
 
   String get _headerTitle {
-    if (widget.isReplyThread) {
+    if (_isReplyThread) {
       return '回复主题';
     }
-    final String? name = widget.targetName;
+    final String? name = _targetName;
     if (name == null || name.isEmpty) {
       return '回复';
     }
@@ -568,6 +625,10 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
   }
 
   Future<void> _uploadTask(ImageUploadTask task) async {
+    if (widget.draft != null) {
+      await widget.draft!.uploadTask(task);
+      return;
+    }
     final image = await imagesUpload.upload(task);
     if (!mounted || image == null) return;
     insertText(
@@ -576,6 +637,10 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
 
   void _removeImage(ImageUploadTask task) {
     if (task.uploading) return;
+    if (widget.draft != null) {
+      widget.draft!.removeImage(task);
+      return;
+    }
     final image = task.result;
     if (image != null) {
       controller.text = controller.text.replaceAll(
@@ -586,7 +651,7 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
   }
 
   String get _headerSub {
-    final String meta = widget.targetMeta ?? '';
+    final String meta = _targetMeta ?? '';
     if (meta.isNotEmpty) {
       return meta;
     }
@@ -599,7 +664,11 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
     final TextTheme textTheme = Theme.of(context).textTheme;
     final MediaQueryData media = MediaQuery.of(context);
     final double keyboardHeight = media.viewInsets.bottom;
-    final String scene = widget.targetMeta ?? '';
+    final bool compact = media.size.width < AppBreakpoints.compactMax;
+    final bool isReplyThread = _isReplyThread;
+    final String? targetName = _targetName;
+    final String replyText = _replyText;
+    final String scene = _targetMeta ?? '';
     final String quoteTitle =
         scene.contains('·') ? '原回复 · ${scene.split('·').first.trim()}' : '原回复';
 
@@ -627,18 +696,20 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: tokens.lineStrong,
-                      borderRadius: BorderRadius.circular(2),
+                  if (compact) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: tokens.lineStrong,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
                     ),
-                  ),
+                  ],
                   //标题
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+                    padding: EdgeInsets.fromLTRB(16, compact ? 12 : 16, 12, 12),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
@@ -646,14 +717,14 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
-                              if (!widget.isReplyThread &&
-                                  (widget.targetName?.isNotEmpty ?? false))
+                              if (!isReplyThread &&
+                                  (targetName?.isNotEmpty ?? false))
                                 Text.rich(
                                   TextSpan(
                                     children: <InlineSpan>[
                                       const TextSpan(text: '回复 '),
                                       TextSpan(
-                                        text: '@${widget.targetName}',
+                                        text: '@$targetName',
                                         style: TextStyle(color: tokens.primary),
                                       ),
                                     ],
@@ -703,7 +774,7 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                     ),
                   ),
                   //引用
-                  if (!widget.isReplyThread && widget.replyText.isNotEmpty)
+                  if (!isReplyThread && replyText.isNotEmpty)
                     Container(
                       width: double.infinity,
                       margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -716,14 +787,37 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Text(
-                            quoteTitle,
-                            style: textTheme.labelSmall
-                                ?.copyWith(color: tokens.textTertiary),
+                          Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  quoteTitle,
+                                  style: textTheme.labelSmall
+                                      ?.copyWith(color: tokens.textTertiary),
+                                ),
+                              ),
+                              if (_useDraftTarget)
+                                InkWell(
+                                  borderRadius: TiebananaMetrics.brPill,
+                                  onTap: widget.draft!.clearTarget,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
+                                    child: Text(
+                                      '改为回复主题',
+                                      style: textTheme.labelSmall?.copyWith(
+                                        fontSize: 11,
+                                        color: tokens.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            widget.replyText,
+                            replyText,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: textTheme.bodySmall
@@ -737,11 +831,13 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Container(
                       padding: const EdgeInsets.fromLTRB(12, 12, 10, 6),
+                      clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
                         color: tokens.surfaceAlt,
                         borderRadius: TiebananaMetrics.brLg,
                       ),
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
                           ConstrainedBox(
                             constraints: const BoxConstraints(
@@ -771,6 +867,8 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                                     controller: controller,
                                     maxLines: 7,
                                     minLines: 3,
+                                    strutStyle: const StrutStyle(
+                                        forceStrutHeight: false),
                                     style: textTheme.bodyLarge
                                         ?.copyWith(color: tokens.textPrimary),
                                     maxLength: 2000,
@@ -791,11 +889,10 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                                       });
                                     },
                                     decoration: InputDecoration(
-                                      hintText: widget.isReplyThread
+                                      hintText: isReplyThread
                                           ? '写点什么…'
-                                          : (widget.targetName?.isNotEmpty ??
-                                                  false)
-                                              ? '回复 @${widget.targetName}…'
+                                          : (targetName?.isNotEmpty ?? false)
+                                              ? '回复 @$targetName…'
                                               : '写点什么…',
                                       hintStyle: textTheme.bodyLarge?.copyWith(
                                           color: tokens.textTertiary),
@@ -810,6 +907,27 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                                 );
                               },
                             ),
+                          ),
+                          Consumer<ImageUploadProviderModel>(
+                            builder: (
+                              BuildContext context,
+                              ImageUploadProviderModel value,
+                              Widget? child,
+                            ) {
+                              if (value.tasks.isEmpty || imageInputActive) {
+                                return const SizedBox.shrink();
+                              }
+                              return Padding(
+                                padding:
+                                    const EdgeInsets.only(top: 8, bottom: 4),
+                                child: ReplyAttachmentStrip(
+                                  uploads: value,
+                                  onRetry: _uploadTask,
+                                  onRemove: _removeImage,
+                                  onTapItem: _toggleImagePanel,
+                                ),
+                              );
+                            },
                           ),
                           const SizedBox(height: 2),
                           Row(
@@ -858,7 +976,10 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                                 ?.copyWith(color: tokens.textTertiary),
                           ),
                         ),
-                        _SendButton(onTap: _send),
+                        _SendButton(
+                          sending: _sending,
+                          onTap: _send,
+                        ),
                       ],
                     ),
                   ),
@@ -892,13 +1013,20 @@ class _ReplyBottomSheetState extends State<ReplyBottomSheet>
                                     (data as List)[0] as Set<AssetEntity>;
                                 final bool saveOrigin = data[1] as bool;
                                 setState(() => imageInputActive = true);
-                                final tasks = [
-                                  for (final p in pic)
-                                    imagesUpload.enqueue(p, saveOrigin),
-                                ];
-                                for (final task in tasks) {
-                                  if (!mounted) return;
-                                  await _uploadTask(task);
+                                if (widget.draft != null) {
+                                  await widget.draft!.enqueueAndUpload(
+                                    pic,
+                                    saveOrigin: saveOrigin,
+                                  );
+                                } else {
+                                  final tasks = [
+                                    for (final p in pic)
+                                      imagesUpload.enqueue(p, saveOrigin),
+                                  ];
+                                  for (final task in tasks) {
+                                    if (!mounted) return;
+                                    await _uploadTask(task);
+                                  }
                                 }
                               }
                             },
@@ -955,26 +1083,29 @@ class _ToolButton extends StatelessWidget {
 }
 
 class _SendButton extends StatelessWidget {
-  const _SendButton({required this.onTap});
+  const _SendButton({required this.onTap, this.sending = false});
 
   final VoidCallback onTap;
+  final bool sending;
 
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
     return Material(
-      color: tokens.accentFill,
+      color: sending
+          ? tokens.accentFill.withValues(alpha: 0.6)
+          : tokens.accentFill,
       borderRadius: TiebananaMetrics.brPill,
       child: InkWell(
         borderRadius: TiebananaMetrics.brPill,
-        onTap: onTap,
+        onTap: sending ? null : onTap,
         child: SizedBox(
           height: 42,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 26),
             child: Center(
               child: Text(
-                '发送',
+                sending ? '发送中' : '发送',
                 style: Theme.of(context).textTheme.labelLarge?.copyWith(
                       color: tokens.accentOn,
                       fontWeight: FontWeight.w700,
@@ -983,6 +1114,220 @@ class _SendButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 回复输入区内的缩略图预览条：显示已上传/上传中/失败图片，支持重试与移除。
+class ReplyAttachmentStrip extends StatelessWidget {
+  const ReplyAttachmentStrip({
+    super.key,
+    required this.uploads,
+    required this.onRetry,
+    required this.onRemove,
+    this.onTapItem,
+    this.tileSize = 50,
+  });
+
+  final ImageUploadProviderModel uploads;
+  final ValueChanged<ImageUploadTask> onRetry;
+  final ValueChanged<ImageUploadTask> onRemove;
+  final VoidCallback? onTapItem;
+  final double tileSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<ImageUploadTask> tasks = uploads.tasks;
+    if (tasks.isEmpty) return const SizedBox.shrink();
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: <Widget>[
+          for (int i = 0; i < tasks.length; i++) ...<Widget>[
+            if (i > 0) const SizedBox(width: 8),
+            _AttachmentTile(
+              key: ValueKey<String>('reply-thumb-${tasks[i].asset.id}'),
+              uploads: uploads,
+              task: tasks[i],
+              size: tileSize,
+              onRetry: () => onRetry(tasks[i]),
+              onRemove: () => onRemove(tasks[i]),
+              onTap: onTapItem,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AttachmentTile extends StatefulWidget {
+  const _AttachmentTile({
+    super.key,
+    required this.uploads,
+    required this.task,
+    required this.size,
+    required this.onRetry,
+    required this.onRemove,
+    this.onTap,
+  });
+
+  final ImageUploadProviderModel uploads;
+  final ImageUploadTask task;
+  final double size;
+  final VoidCallback onRetry;
+  final VoidCallback onRemove;
+  final VoidCallback? onTap;
+
+  @override
+  State<_AttachmentTile> createState() => _AttachmentTileState();
+}
+
+class _AttachmentTileState extends State<_AttachmentTile> {
+  Future<Uint8List?>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _initLoader();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AttachmentTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.task.asset.id != widget.task.asset.id ||
+        oldWidget.uploads != widget.uploads) {
+      _initLoader();
+    }
+  }
+
+  void _initLoader() {
+    if (widget.uploads.cachedThumbnail(widget.task.asset.id) == null) {
+      _future = widget.uploads.thumbnailFor(widget.task.asset);
+    } else {
+      _future = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final ImageUploadTask task = widget.task;
+    final Uint8List? cached = widget.uploads.cachedThumbnail(task.asset.id);
+    final bool failed = !task.uploading && task.error != null;
+
+    Widget buildThumb() {
+      if (cached != null) {
+        return Image.memory(
+          cached,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        );
+      }
+      return FutureBuilder<Uint8List?>(
+        future: _future,
+        builder: (BuildContext context, AsyncSnapshot<Uint8List?> snapshot) {
+          final Uint8List? bytes = snapshot.data;
+          if (bytes != null && bytes.isNotEmpty) {
+            return Image.memory(
+              bytes,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            );
+          }
+          return Center(
+            child: Icon(
+              Icons.image_outlined,
+              size: 20,
+              color: tokens.textTertiary,
+            ),
+          );
+        },
+      );
+    }
+
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          Container(
+            decoration: BoxDecoration(
+              color: tokens.fill,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: failed ? tokens.danger : tokens.line,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: failed ? widget.onRetry : widget.onTap,
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  buildThumb(),
+                  if (task.uploading)
+                    ColoredBox(
+                      color: tokens.surface.withValues(alpha: 0.78),
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: tokens.primary,
+                            value: task.total > 0
+                                ? task.sent / task.total
+                                : null,
+                          ),
+                        ),
+                      ),
+                    )
+                  else if (failed)
+                    Tooltip(
+                      message: '上传失败，点击重试：${task.error}',
+                      child: ColoredBox(
+                        color: tokens.surface.withValues(alpha: 0.85),
+                        child: Center(
+                          child: Icon(
+                            Icons.refresh_rounded,
+                            size: 18,
+                            color: tokens.danger,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          if (!task.uploading)
+            Positioned(
+              top: 2,
+              right: 2,
+              child: Tooltip(
+                message: '移除图片',
+                child: Material(
+                  color: tokens.surface.withValues(alpha: 0.9),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: widget.onRemove,
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: Icon(
+                        Icons.close_rounded,
+                        size: 12,
+                        color: tokens.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

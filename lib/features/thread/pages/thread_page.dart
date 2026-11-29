@@ -27,6 +27,7 @@ import 'package:tiebanana/features/account/data/account_store.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/features/forum/data/forum_visit_store.dart';
 import 'package:tiebanana/features/thread/state/reply_events.dart';
+import 'package:tiebanana/features/thread/state/thread_reply_draft.dart';
 import 'package:tiebanana/features/thread/data/thread_cache.dart';
 import 'package:tiebanana/app/navigation/route_names.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
@@ -318,8 +319,9 @@ class ThreadPageMainState extends State<ThreadPageMain>
   ///0 = 热门排序，1 = 正序，2 = 倒序。
   int _sortMode = 1;
 
-  /// 桌面端右侧停靠回复框目标楼层（null 表示回复主题）。
-  TiebaThreadPagePost? _replyTargetFloor;
+  /// 跨宽屏停靠回复框与竖屏弹层共享的回复草稿状态。
+  late final ThreadReplyDraftController _replyDraft;
+  final FocusNode _desktopReplyFocus = FocusNode();
   final TextEditingController _jumpInput = TextEditingController();
 
   bool _loading = false;
@@ -408,6 +410,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
     _stored = ValueNotifier<bool>(info.isStored);
     _stored.addListener(_storeChanged);
     _threadAgree ??= _createThreadAgree();
+    _replyDraft = ThreadReplyDraftController(forumName: info.forumName);
 
     collectImages();
 
@@ -1339,7 +1342,30 @@ class ThreadPageMainState extends State<ThreadPageMain>
     return floors;
   }
 
-  List<Widget> buildFloor({bool desktop = false}) {
+  void _openFloorReply(TiebaThreadPagePost floor, {required bool twoCol}) {
+    _replyDraft.setTargetFloor(floor, authorName: _authorOf(floor).name);
+    if (twoCol) {
+      _desktopReplyFocus.requestFocus();
+      return;
+    }
+    showReplyPanel(
+      context,
+      (BuildContext context) => ReplyBottomSheet(
+        replyText: _replyDraft.targetReplyText ?? '',
+        targetName: _replyDraft.targetAuthorName,
+        targetMeta: _replyDraft.targetMeta,
+        threadTitle: info.title,
+        kw: info.forumName,
+        fid: info.fid,
+        tid: info.tid,
+        floorId: floor.id,
+        isReplyThread: false,
+        draft: _replyDraft,
+      ),
+    );
+  }
+
+  List<Widget> buildFloor({bool desktop = false, bool twoCol = false}) {
     final String ownerUid = info.thread.authorUid.isNotEmpty
         ? info.thread.authorUid
         : (_firstPost?.uid ?? '');
@@ -1359,8 +1385,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
         threadOwnerUid: ownerUid,
         storedNotifier: _stored,
         desktop: desktop,
-        onDesktopReply:
-            desktop ? () => setState(() => _replyTargetFloor = floor) : null,
+        onDesktopReply: () => _openFloorReply(floor, twoCol: twoCol),
       );
       // 所有楼层保留相同的包裹结构和原来的 GlobalKey，旧楼层不重建 State。
       widgets.add(FadeTransition(
@@ -1925,6 +1950,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
                 agreeController: _threadAgree,
                 storeCount: info.thread.storeCount,
                 initiallyStored: info.isStored,
+                draft: _replyDraft,
               )
             ],
           );
@@ -1975,7 +2001,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
   ) {
     final bool twoCol = width >= AppBreakpoints.mediumMax;
     final double sideWidth = width >= 1100 ? 288 : 268;
-    final List<Widget> floors = buildFloor(desktop: true);
+    final List<Widget> floors = buildFloor(desktop: true, twoCol: twoCol);
     final int currentPage = _visiblePage;
     final int? totalPage = _currentTotalPage;
 
@@ -2251,6 +2277,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
             agreeController: _threadAgree,
             storeCount: info.thread.storeCount,
             initiallyStored: info.isStored,
+            draft: _replyDraft,
           ),
       ],
     );
@@ -2692,11 +2719,8 @@ class ThreadPageMainState extends State<ThreadPageMain>
           kw: info.forumName,
           fid: info.fid,
           tid: info.tid,
-          targetFloor: _replyTargetFloor,
-          targetAuthorName: _replyTargetFloor == null
-              ? null
-              : _authorOf(_replyTargetFloor!).name,
-          onClearTarget: () => setState(() => _replyTargetFloor = null),
+          draft: _replyDraft,
+          focusNode: _desktopReplyFocus,
         ),
       ],
     );
@@ -2714,6 +2738,8 @@ class ThreadPageMainState extends State<ThreadPageMain>
     _newFloorFade.dispose();
     _stored.removeListener(_storeChanged);
     _stored.dispose();
+    _replyDraft.dispose();
+    _desktopReplyFocus.dispose();
     _jumpInput.dispose();
     session.removeListener(_sessionChanged);
     if (widget.session == null) session.dispose();
@@ -3641,36 +3667,42 @@ class _DesktopDockedReplyBox extends StatefulWidget {
     required this.kw,
     required this.fid,
     required this.tid,
-    required this.targetFloor,
-    required this.targetAuthorName,
-    required this.onClearTarget,
+    required this.draft,
+    required this.focusNode,
   });
 
   final String kw;
   final String fid;
   final String tid;
-  final TiebaThreadPagePost? targetFloor;
-  final String? targetAuthorName;
-  final VoidCallback onClearTarget;
+  final ThreadReplyDraftController draft;
+  final FocusNode focusNode;
 
   @override
   State<_DesktopDockedReplyBox> createState() => _DesktopDockedReplyBoxState();
 }
 
 class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
-  final TextEditingController _input = TextEditingController();
-  final FocusNode _focus = FocusNode();
   final GlobalKey _emojiKey = GlobalKey();
-  late final ImageUploadProviderModel _uploads =
-      ImageUploadProviderModel(widget.kw);
   bool _sending = false;
   bool _riskAcked = false;
+
+  TextEditingController get _input => widget.draft.textController;
+  ImageUploadProviderModel get _uploads => widget.draft.uploads;
 
   @override
   void initState() {
     super.initState();
     _riskAcked = !Global.setting.showPostingRiskWarning;
-    _input.addListener(_onChanged);
+    widget.draft.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopDockedReplyBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.draft != widget.draft) {
+      oldWidget.draft.removeListener(_onChanged);
+      widget.draft.addListener(_onChanged);
+    }
   }
 
   void _onChanged() {
@@ -3679,10 +3711,7 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
 
   @override
   void dispose() {
-    _input.removeListener(_onChanged);
-    _input.dispose();
-    _focus.dispose();
-    _uploads.dispose();
+    widget.draft.removeListener(_onChanged);
     super.dispose();
   }
 
@@ -3693,7 +3722,7 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
       OfficialTiebaTarget(
         forumName: widget.kw,
         tid: widget.tid,
-        pid: widget.targetFloor?.id,
+        pid: widget.draft.targetFloor?.id,
       ),
     );
     if (!mounted) return false;
@@ -3709,15 +3738,36 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
     if (!mounted || data == null) return;
     final Set<AssetEntity> pic = (data as List)[0] as Set<AssetEntity>;
     final bool saveOrigin = data[1] as bool;
-    for (final AssetEntity p in pic) {
-      final ImageUploadTask task = _uploads.enqueue(p, saveOrigin);
-      final TiebaUploadedImage? image = await _uploads.upload(task);
-      if (!mounted || image == null) continue;
-      final String token =
-          TiebaParser.contentBuilder(ContentBuilderType.Picture, image: image);
-      final String cur = _input.text;
-      _input.text = cur.isEmpty ? token : '$cur\n$token';
-      _input.selection = TextSelection.collapsed(offset: _input.text.length);
+    await widget.draft.enqueueAndUpload(
+      pic,
+      saveOrigin: saveOrigin,
+      newlineBefore: true,
+    );
+  }
+
+  Future<void> _clear() async {
+    final bool? action = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: TiebananaMetrics.brLg),
+          title: const Text('确认'),
+          content: const Text('是否清空当前回复内容？'),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('确认'),
+            ),
+          ],
+        );
+      },
+    );
+    if (action == true) {
+      widget.draft.clearAll();
     }
   }
 
@@ -3746,7 +3796,7 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
         .toList();
     setState(() => _sending = true);
     try {
-      final TiebaThreadPagePost? floor = widget.targetFloor;
+      final TiebaThreadPagePost? floor = widget.draft.targetFloor;
       final String msg = floor == null
           ? await Global.tiebaAPI.replyThread(
               text,
@@ -3764,12 +3814,9 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
               photos: photos,
             );
       if (!mounted) return;
-      _input.clear();
-      _uploads.tasks.clear();
-      _uploads.pictures.clear();
+      widget.draft.clearAll();
       Fluttertoast.showToast(msg: msg.isNotEmpty ? msg : '发送成功');
       replyEvents.sent(widget.tid, pid: floor?.id);
-      if (floor != null) widget.onClearTarget();
     } catch (e) {
       if (mounted) Fluttertoast.showToast(msg: e.toString());
     } finally {
@@ -3780,8 +3827,9 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
-    final TiebaThreadPagePost? floor = widget.targetFloor;
+    final TiebaThreadPagePost? floor = widget.draft.targetFloor;
     final bool hasText = _input.text.trim().isNotEmpty;
+    final bool hasContent = widget.draft.hasDraft;
 
     return DesktopPanel(
       borderRadius: BorderRadius.circular(14),
@@ -3791,13 +3839,26 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Text(
-              '回复帖子',
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.textPrimary,
+            Row(
+              children: <Widget>[
+                Text(
+                  '回复帖子',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.textPrimary,
+                      ),
+                ),
+                const Spacer(),
+                if (_input.text.isNotEmpty)
+                  Text(
+                    '${_input.text.length} / 2000',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontSize: 10,
+                          color: tokens.textTertiary,
+                        ),
                   ),
+              ],
             ),
             const SizedBox(height: 8),
             if (floor != null) ...<Widget>[
@@ -3805,7 +3866,7 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
                 alignment: Alignment.centerLeft,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(6),
-                  onTap: widget.onClearTarget,
+                  onTap: widget.draft.clearTarget,
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -3818,7 +3879,7 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
                       children: <Widget>[
                         Flexible(
                           child: Text(
-                            '回复 @${widget.targetAuthorName ?? ''}（#${floor.floor ?? ''}）',
+                            '回复 @${widget.draft.targetAuthorName ?? ''}（#${floor.floor ?? ''}）',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context)
@@ -3850,6 +3911,7 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
               },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+                clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   color: tokens.fill,
                   borderRadius: BorderRadius.circular(10),
@@ -3863,9 +3925,10 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
                       specialTextSpanBuilder:
                           TiebaSpanBuilder(uploadImages: value),
                       controller: _input,
-                      focusNode: _focus,
+                      focusNode: widget.focusNode,
                       minLines: 3,
                       maxLines: 5,
+                      strutStyle: const StrutStyle(forceStrutHeight: false),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             fontSize: 12,
                             height: 1.55,
@@ -3887,22 +3950,13 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
               ),
             ),
             if (_uploads.tasks.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: <Widget>[
-                  for (final ImageUploadTask t in _uploads.tasks)
-                    Chip(
-                      label: Text(
-                        t.uploading ? '上传中' : (t.error != null ? '失败' : '已传图'),
-                        style: Theme.of(context).textTheme.labelSmall,
-                      ),
-                      deleteIcon: const Icon(Icons.close, size: 13),
-                      onDeleted: t.uploading ? null : () => _uploads.remove(t),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                ],
+              const SizedBox(height: 8),
+              ReplyAttachmentStrip(
+                uploads: _uploads,
+                tileSize: 48,
+                onRetry: (ImageUploadTask t) =>
+                    widget.draft.uploadTask(t, newlineBefore: true),
+                onRemove: widget.draft.removeImage,
               ),
             ],
             const SizedBox(height: 7),
@@ -3924,6 +3978,12 @@ class _DesktopDockedReplyBoxState extends State<_DesktopDockedReplyBox> {
                   tooltip: '选择图片',
                   onTap: _pickImage,
                 ),
+                if (hasContent)
+                  _SmallCtrlIcon(
+                    icon: Icons.backspace_outlined,
+                    tooltip: '清空输入',
+                    onTap: _clear,
+                  ),
                 const Spacer(),
                 SizedBox(
                   height: 26,

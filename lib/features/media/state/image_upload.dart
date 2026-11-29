@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:tieba_contract/tieba_contract.dart';
@@ -20,8 +22,31 @@ class ImageUploadProviderModel with ChangeNotifier {
   late final String _forumnName;
   final Map<TiebaUploadedImage, AssetEntity> _picture = {};
   final List<ImageUploadTask> tasks = [];
+  final Map<String, Future<Uint8List?>> _thumbFutures =
+      <String, Future<Uint8List?>>{};
+  final Map<String, Uint8List> _thumbBytes = <String, Uint8List>{};
   bool _disposed = false;
   bool get hasPending => tasks.any((t) => t.result == null);
+
+  Uint8List? cachedThumbnail(String assetId) => _thumbBytes[assetId];
+
+  Future<Uint8List?> thumbnailFor(AssetEntity asset) {
+    final Uint8List? cached = _thumbBytes[asset.id];
+    if (cached != null) return Future<Uint8List?>.value(cached);
+    return _thumbFutures.putIfAbsent(asset.id, () async {
+      try {
+        final Uint8List? bytes = await asset.thumbnailDataWithSize(
+          const ThumbnailSize(240, 240),
+        );
+        if (bytes != null && bytes.isNotEmpty) {
+          _thumbBytes[asset.id] = bytes;
+        }
+        return bytes;
+      } catch (_) {
+        return null;
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -31,6 +56,14 @@ class ImageUploadProviderModel with ChangeNotifier {
 
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  void clear() {
+    tasks.clear();
+    _picture.clear();
+    _thumbFutures.clear();
+    _thumbBytes.clear();
+    _notify();
   }
 
   ImageUploadTask enqueue(AssetEntity asset, bool saveOrigin) {

@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:extended_image/extended_image.dart';
 import 'package:extended_text/extended_text.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:photo_manager/photo_manager.dart';
+import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/features/media/state/image_upload.dart';
 import 'dart:ui' as ui show PlaceholderAlignment;
 
@@ -220,20 +224,23 @@ class TiebaRichTextSpecialText extends TiebaSpecialText {
       }
     } else if (args.length == 4 && args[0] == "pic") {
       //上传的图片
-      var imageID = args[1];
-      var width = int.tryParse(args[2]);
-      var height = int.tryParse(args[3]);
+      final String imageID = args[1];
+      final int? width = int.tryParse(args[2]);
+      final int? height = int.tryParse(args[3]);
 
       if (uploadImages != null && width != null && height != null) {
-        for (var key in uploadImages!.pictures.keys) {
-          if (key.picId == imageID) {
-            return ExtendedWidgetSpan(
-                start: start,
-                actualText: toString(),
-                child: const Icon(
-                  Icons.image,
-                  size: 18,
-                ));
+        for (final MapEntry<TiebaUploadedImage, AssetEntity> entry
+            in uploadImages!.pictures.entries) {
+          if (entry.key.picId == imageID) {
+            return UploadedImageSpan(
+              asset: entry.value,
+              uploadImages: uploadImages!,
+              imageId: imageID,
+              imageWidth: width,
+              imageHeight: height,
+              start: start,
+              actualText: toString(),
+            );
           }
         }
       }
@@ -241,6 +248,146 @@ class TiebaRichTextSpecialText extends TiebaSpecialText {
     return TextSpan(
         text: startFlag,
         children: [TiebaSpanBuilder().build(getContent() + endFlag)]);
+  }
+}
+
+class UploadedImageSpan extends ExtendedWidgetSpan {
+  UploadedImageSpan({
+    required AssetEntity asset,
+    required ImageUploadProviderModel uploadImages,
+    required String imageId,
+    required int imageWidth,
+    required int imageHeight,
+    super.start,
+    super.actualText,
+  }) : super(
+          alignment: ui.PlaceholderAlignment.middle,
+          deleteAll: true,
+          child: _UploadedImagePreview(
+            key: ValueKey<String>('inline-pic-$imageId-${asset.id}'),
+            asset: asset,
+            uploadImages: uploadImages,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+          ),
+        );
+}
+
+class _UploadedImagePreview extends StatefulWidget {
+  const _UploadedImagePreview({
+    super.key,
+    required this.asset,
+    required this.uploadImages,
+    required this.imageWidth,
+    required this.imageHeight,
+  });
+
+  final AssetEntity asset;
+  final ImageUploadProviderModel uploadImages;
+  final int imageWidth;
+  final int imageHeight;
+
+  @override
+  State<_UploadedImagePreview> createState() => _UploadedImagePreviewState();
+}
+
+class _UploadedImagePreviewState extends State<_UploadedImagePreview> {
+  static const double _previewHeight = 38;
+  Future<Uint8List?>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _initLoader();
+  }
+
+  @override
+  void didUpdateWidget(covariant _UploadedImagePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset.id != widget.asset.id ||
+        oldWidget.uploadImages != widget.uploadImages) {
+      _initLoader();
+    }
+  }
+
+  void _initLoader() {
+    if (widget.uploadImages.cachedThumbnail(widget.asset.id) == null) {
+      _future = widget.uploadImages.thumbnailFor(widget.asset);
+    } else {
+      _future = null;
+    }
+  }
+
+  double get _previewWidth {
+    if (widget.imageWidth <= 0 || widget.imageHeight <= 0) {
+      return _previewHeight;
+    }
+    return (_previewHeight * widget.imageWidth / widget.imageHeight)
+        .clamp(28.0, 76.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final double width = _previewWidth;
+    final Uint8List? cached =
+        widget.uploadImages.cachedThumbnail(widget.asset.id);
+
+    Widget buildFrame(Widget content) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        child: Container(
+          width: width,
+          height: _previewHeight,
+          decoration: BoxDecoration(
+            color: tokens.fill,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: tokens.line),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: content,
+        ),
+      );
+    }
+
+    if (cached != null) {
+      return buildFrame(
+        Image.memory(
+          cached,
+          width: width,
+          height: _previewHeight,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+        ),
+      );
+    }
+
+    return FutureBuilder<Uint8List?>(
+      future: _future,
+      builder: (BuildContext context, AsyncSnapshot<Uint8List?> snapshot) {
+        final Uint8List? bytes = snapshot.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          return buildFrame(
+            Image.memory(
+              bytes,
+              width: width,
+              height: _previewHeight,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+            ),
+          );
+        }
+        return buildFrame(
+          Center(
+            child: Icon(
+              Icons.image_outlined,
+              size: 20,
+              color: tokens.textTertiary,
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
