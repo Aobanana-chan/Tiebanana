@@ -5,6 +5,30 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+namespace {
+
+// Keep the platform thread in an STA until Flutter and its plugins are gone.
+class ScopedComApartment {
+ public:
+  ScopedComApartment()
+      : result_(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)) {}
+  ~ScopedComApartment() {
+    if (SUCCEEDED(result_)) {
+      ::CoUninitialize();
+    }
+  }
+
+  ScopedComApartment(const ScopedComApartment&) = delete;
+  ScopedComApartment& operator=(const ScopedComApartment&) = delete;
+
+  HRESULT result() const { return result_; }
+
+ private:
+  const HRESULT result_;
+};
+
+}  // namespace
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Attach to console when present (e.g., 'flutter run') or create a
@@ -13,9 +37,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
-  // Initialize COM, so that it is available for use in the library and/or
-  // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  ScopedComApartment com;
+  if (FAILED(com.result())) {
+    ::MessageBoxW(nullptr, L"Unable to initialize Windows COM (STA).",
+                  L"Tiebanana", MB_OK | MB_ICONERROR);
+    return EXIT_FAILURE;
+  }
 
   flutter::DartProject project(L"data");
 
@@ -40,6 +67,5 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   // Release Flutter/WebView2 COM objects while this thread's apartment is alive.
   window.Destroy();
-  ::CoUninitialize();
   return EXIT_SUCCESS;
 }

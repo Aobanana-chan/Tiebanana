@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    show WebViewEnvironment;
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
@@ -20,11 +22,17 @@ class InAppBrowserPage extends StatefulWidget {
     required this.initialUrl,
     required this.onNavigation,
     this.title,
+    this.onOpenInBrowser,
+    this.prepareWindowsEnvironment,
+    this.actions,
   });
 
   final String initialUrl;
   final WebViewNavigationHandler onNavigation;
   final String? title;
+  final VoidCallback? onOpenInBrowser;
+  final Future<WebViewEnvironment> Function()? prepareWindowsEnvironment;
+  final List<Widget>? actions;
 
   @override
   State<InAppBrowserPage> createState() => _InAppBrowserPageState();
@@ -89,6 +97,7 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
     return Scaffold(
       backgroundColor: tokens.surface,
       appBar: AppBar(
+        actions: widget.actions,
         title: Text(
           _title ?? fallbackTitle,
           maxLines: 1,
@@ -99,6 +108,8 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
           ? WindowsWebView(
               url: widget.initialUrl,
               onNavigation: (url) => widget.onNavigation(context, url),
+              onOpenInBrowser: widget.onOpenInBrowser,
+              prepareEnvironment: widget.prepareWindowsEnvironment,
               onTitle: (title) {
                 if (mounted) setState(() => _title = title);
               },

@@ -110,7 +110,7 @@ abstract class AppUtil {
           ),
         ));
       } else {
-        await _launchExternal(context, uri);
+        await openInSystemBrowser(context, uri);
       }
       return;
     }
@@ -122,6 +122,11 @@ abstract class AppUtil {
       return;
     }
     await _handleNonWebUri(context, uri, allowClose: false);
+  }
+
+  static Future<bool> openInSystemBrowser(BuildContext context, Uri uri) {
+    if (!BrowserUrl.isWeb(uri)) return Future.value(false);
+    return _launchExternal(context, uri);
   }
 
   /// WebView 导航策略。

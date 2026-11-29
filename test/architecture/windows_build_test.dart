@@ -9,8 +9,11 @@ void main() {
         contains('WindowsInitializationSettings('));
     final main = File('windows/runner/main.cpp').readAsStringSync();
     expect(main, contains('Size size(1280, 800)'));
-    expect(main.indexOf('window.Destroy();'),
-        lessThan(main.indexOf('::CoUninitialize();')));
+    expect(main, contains('if (SUCCEEDED(result_))'));
+    expect(main, contains('if (FAILED(com.result()))'));
+    expect(main.indexOf('ScopedComApartment com;'),
+        lessThan(main.indexOf('FlutterWindow window(project);')));
+    expect(main, contains('window.Destroy();'));
     final window = File('windows/runner/win32_window.cpp').readAsStringSync();
     expect(window, contains('WS_OVERLAPPEDWINDOW'));
     expect(window, isNot(contains('~WS_MAXIMIZEBOX')));
