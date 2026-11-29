@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
-    show WebViewEnvironment;
+    show InAppWebViewController, UserScript, WebViewEnvironment;
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
@@ -24,7 +24,8 @@ class InAppBrowserPage extends StatefulWidget {
     this.title,
     this.onOpenInBrowser,
     this.prepareWindowsEnvironment,
-    this.actions,
+    this.windowsInitialUserScript,
+    this.onWindowsWebViewCreated,
   });
 
   final String initialUrl;
@@ -32,7 +33,8 @@ class InAppBrowserPage extends StatefulWidget {
   final String? title;
   final VoidCallback? onOpenInBrowser;
   final Future<WebViewEnvironment> Function()? prepareWindowsEnvironment;
-  final List<Widget>? actions;
+  final UserScript? windowsInitialUserScript;
+  final ValueChanged<InAppWebViewController>? onWindowsWebViewCreated;
 
   @override
   State<InAppBrowserPage> createState() => _InAppBrowserPageState();
@@ -94,27 +96,29 @@ class _InAppBrowserPageState extends State<InAppBrowserPage> {
     final Uri? uri = Uri.tryParse(widget.initialUrl);
     final String fallbackTitle =
         uri != null && uri.host.isNotEmpty ? uri.host : '浏览器';
+    final browser = isWindows
+        ? WindowsWebView(
+            url: widget.initialUrl,
+            onNavigation: (url) => widget.onNavigation(context, url),
+            onOpenInBrowser: widget.onOpenInBrowser,
+            prepareEnvironment: widget.prepareWindowsEnvironment,
+            initialUserScript: widget.windowsInitialUserScript,
+            onWebViewCreated: widget.onWindowsWebViewCreated,
+            onTitle: (title) {
+              if (mounted) setState(() => _title = title);
+            },
+          )
+        : WebViewWidget(controller: _controller);
     return Scaffold(
       backgroundColor: tokens.surface,
       appBar: AppBar(
-        actions: widget.actions,
         title: Text(
           _title ?? fallbackTitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      body: isWindows
-          ? WindowsWebView(
-              url: widget.initialUrl,
-              onNavigation: (url) => widget.onNavigation(context, url),
-              onOpenInBrowser: widget.onOpenInBrowser,
-              prepareEnvironment: widget.prepareWindowsEnvironment,
-              onTitle: (title) {
-                if (mounted) setState(() => _title = title);
-              },
-            )
-          : WebViewWidget(controller: _controller),
+      body: browser,
     );
   }
 }

@@ -1,5 +1,7 @@
+import 'dart:collection';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -57,6 +59,8 @@ class WindowsWebView extends StatefulWidget {
     this.onTitle,
     this.onOpenInBrowser,
     this.prepareEnvironment,
+    this.initialUserScript,
+    this.onWebViewCreated,
   });
 
   final String url;
@@ -69,6 +73,8 @@ class WindowsWebView extends StatefulWidget {
   final ValueChanged<String>? onTitle;
   final VoidCallback? onOpenInBrowser;
   final Future<WebViewEnvironment> Function()? prepareEnvironment;
+  final UserScript? initialUserScript;
+  final ValueChanged<InAppWebViewController>? onWebViewCreated;
 
   @override
   State<WindowsWebView> createState() => _WindowsWebViewState();
@@ -79,6 +85,22 @@ class _WindowsWebViewState extends State<WindowsWebView> {
   InAppWebViewController? _controller;
   String? _loadError;
   bool _runtimeMissing = false;
+
+  Future<void> _syncMousePosition(PointerEvent event) async {
+    final id = _controller?.getViewId();
+    if (id is! int || event.kind != PointerDeviceKind.mouse) return;
+    try {
+      await MethodChannel('com.pichillilorenzo/custom_platform_view_$id')
+          .invokeMethod<void>('setCursorPos', [
+        event.localPosition.dx,
+        event.localPosition.dy,
+      ]);
+    } on MissingPluginException {
+      // The view can be disposed during navigation.
+    } on PlatformException catch (error, stack) {
+      AppLog.shared.error('webview.cursor_sync_failed', error, stack);
+    }
+  }
 
   Future<WebViewEnvironment> _prepare() async {
     _runtimeMissing = false;
@@ -170,60 +192,85 @@ class _WindowsWebViewState extends State<WindowsWebView> {
             RightClickBackRegion(
               behavior: RightClickBackBehavior.block,
               child: NativeResolutionViewport(
-                child: InAppWebView(
-                  webViewEnvironment: snapshot.data,
-                  initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-                  initialSettings: InAppWebViewSettings(
-                    userAgent: widget.userAgent,
-                    javaScriptEnabled: true,
-                    useShouldOverrideUrlLoading: true,
-                    supportMultipleWindows: true,
-                  ),
-                  onWebViewCreated: (controller) {
-                    _controller = controller;
-                    widget.onReady?.call();
-                  },
-                  onLoadStart: (_, url) {
-                    if (mounted) setState(() => _loadError = null);
-                    widget.onLoading?.call(true);
-                  },
-                  onLoadStop: (_, url) {
-                    widget.onLoading?.call(false);
-                    if (url != null) widget.onLoaded?.call(url.toString());
-                  },
-                  onTitleChanged: (_, title) {
-                    if (title != null && title.trim().isNotEmpty) {
-                      widget.onTitle?.call(title);
-                    }
-                  },
-                  shouldOverrideUrlLoading: (_, action) async {
-                    final url = action.request.url;
-                    if (url == null) return NavigationActionPolicy.CANCEL;
-                    if (action.isForMainFrame == false) {
-                      return NavigationActionPolicy.ALLOW;
-                    }
-                    return await widget.onNavigation?.call(url.toString()) ??
-                            true
-                        ? NavigationActionPolicy.ALLOW
-                        : NavigationActionPolicy.CANCEL;
-                  },
-                  onCreateWindow: (controller, action) async {
-                    final url = action.request.url;
-                    if (url != null &&
-                        (await widget.onNavigation?.call(url.toString()) ??
-                            true)) {
-                      await controller.loadUrl(
-                          urlRequest: URLRequest(url: url));
-                    }
-                    return false;
-                  },
-                  onReceivedError: (_, request, error) {
-                    if (request.isForMainFrame == true && mounted) {
-                      setState(() => _loadError = '网页加载失败，请检查网络后重试');
+                child: Stack(fit: StackFit.expand, children: [
+                  InAppWebView(
+                    webViewEnvironment: snapshot.data,
+                    initialUrlRequest: widget.onWebViewCreated == null
+                        ? URLRequest(url: WebUri(widget.url))
+                        : null,
+                    initialUserScripts: widget.initialUserScript == null
+                        ? null
+                        : UnmodifiableListView([widget.initialUserScript!]),
+                    initialSettings: InAppWebViewSettings(
+                      userAgent: widget.userAgent,
+                      javaScriptEnabled: true,
+                      useShouldOverrideUrlLoading: true,
+                      supportMultipleWindows: true,
+                    ),
+                    onWebViewCreated: (controller) {
+                      _controller = controller;
+                      final registerHandlers = widget.onWebViewCreated;
+                      if (registerHandlers != null) {
+                        registerHandlers(controller);
+                        // Register the Dart handler before the first document can
+                        // dispatch an action through the WebView bridge.
+                        controller.loadUrl(
+                          urlRequest: URLRequest(url: WebUri(widget.url)),
+                        );
+                      }
+                      widget.onReady?.call();
+                    },
+                    onLoadStart: (_, url) {
+                      if (mounted) setState(() => _loadError = null);
+                      widget.onLoading?.call(true);
+                    },
+                    onLoadStop: (_, url) {
                       widget.onLoading?.call(false);
-                    }
-                  },
-                ),
+                      if (url != null) widget.onLoaded?.call(url.toString());
+                    },
+                    onTitleChanged: (_, title) {
+                      if (title != null && title.trim().isNotEmpty) {
+                        widget.onTitle?.call(title);
+                      }
+                    },
+                    shouldOverrideUrlLoading: (_, action) async {
+                      final url = action.request.url;
+                      if (url == null) return NavigationActionPolicy.CANCEL;
+                      if (action.isForMainFrame == false) {
+                        return NavigationActionPolicy.ALLOW;
+                      }
+                      return await widget.onNavigation?.call(url.toString()) ??
+                              true
+                          ? NavigationActionPolicy.ALLOW
+                          : NavigationActionPolicy.CANCEL;
+                    },
+                    onCreateWindow: (controller, action) async {
+                      final url = action.request.url;
+                      if (url != null &&
+                          (await widget.onNavigation?.call(url.toString()) ??
+                              true)) {
+                        await controller.loadUrl(
+                            urlRequest: URLRequest(url: url));
+                      }
+                      return false;
+                    },
+                    onReceivedError: (_, request, error) {
+                      if (request.isForMainFrame == true && mounted) {
+                        setState(() => _loadError = '网页加载失败，请检查网络后重试');
+                        widget.onLoading?.call(false);
+                      }
+                    },
+                  ),
+                  // A childless translucent sibling receives input first but
+                  // does not stop the plugin receiving the same button event.
+                  // Plugin 0.6.0 uses its cached hover position for that event.
+                  Positioned.fill(
+                      child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: _syncMousePosition,
+                    onPointerUp: _syncMousePosition,
+                  )),
+                ]),
               ),
             ),
             if (_loadError != null)
