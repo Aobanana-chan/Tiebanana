@@ -164,62 +164,87 @@ class _DiagnosticsLogInspectorState extends State<DiagnosticsLogInspector> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: <Widget>[
-                          Text(
-                            '脱敏日志检视器',
-                            style: textTheme.titleSmall?.copyWith(
-                              fontSize: 14.5,
+                LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints box) {
+                    final Widget titleAndCount = Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          '脱敏日志检视器',
+                          style: textTheme.titleSmall?.copyWith(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.textPrimary,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.fill,
+                            borderRadius: TiebananaMetrics.brPill,
+                          ),
+                          child: Text(
+                            overview == null && widget.loading
+                                ? '读取中…'
+                                : (available
+                                    ? '显示 ${filtered.length} / ${allEntries.length} 条'
+                                    : '不可用'),
+                            style: textTheme.labelSmall?.copyWith(
+                              fontSize: 11,
                               fontWeight: FontWeight.w700,
-                              color: tokens.textPrimary,
+                              color: tokens.textSecondary,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.fill,
-                              borderRadius: TiebananaMetrics.brPill,
-                            ),
-                            child: Text(
-                              overview == null && widget.loading
-                                  ? '读取中…'
-                                  : (available
-                                      ? '显示 ${filtered.length} / ${allEntries.length} 条'
-                                      : '不可用'),
-                              style: textTheme.labelSmall?.copyWith(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.textSecondary,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
+                        ),
+                      ],
+                    );
+
+                    final bool showShardFilter = available && shards.length > 1;
+                    if (!showShardFilter) {
+                      return titleAndCount;
+                    }
+
+                    final bool compactHeader = box.maxWidth < 480;
+                    final Widget shardDropdown = _ShardDropdown(
+                      shards: shards,
+                      selectedShard: _selectedShard,
+                      isExpanded: compactHeader,
+                      maxLabelWidth: compactHeader
+                          ? null
+                          : (box.maxWidth * 0.36).clamp(130.0, 200.0),
+                      onChanged: (String? value) => setState(() {
+                        _selectedShard = value;
+                        _displayLimit = _pageSize;
+                      }),
+                    );
+
+                    if (compactHeader) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          titleAndCount,
+                          const SizedBox(height: 10),
+                          shardDropdown,
                         ],
-                      ),
-                    ),
-                    if (available && shards.length > 1) ...<Widget>[
-                      const SizedBox(width: 8),
-                      _ShardDropdown(
-                        shards: shards,
-                        selectedShard: _selectedShard,
-                        onChanged: (String? value) => setState(() {
-                          _selectedShard = value;
-                          _displayLimit = _pageSize;
-                        }),
-                      ),
-                    ],
-                  ],
+                      );
+                    }
+
+                    return Row(
+                      children: <Widget>[
+                        Expanded(child: titleAndCount),
+                        const SizedBox(width: 8),
+                        shardDropdown,
+                      ],
+                    );
+                  },
                 ),
                 if (available && allEntries.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 10),
@@ -373,27 +398,45 @@ class _ShardDropdown extends StatelessWidget {
     required this.shards,
     required this.selectedShard,
     required this.onChanged,
+    this.isExpanded = false,
+    this.maxLabelWidth,
   });
 
   final List<DiagnosticLogShard> shards;
   final String? selectedShard;
   final ValueChanged<String?> onChanged;
+  final bool isExpanded;
+  final double? maxLabelWidth;
 
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
+    final List<String> labels = <String>[
+      '全部文件 (${shards.length})',
+      for (final DiagnosticLogShard s in shards)
+        '${s.name} (${formatDiagnosticsBytes(s.bytes)})',
+    ];
+    final int matchedIndex = selectedShard == null
+        ? 0
+        : shards.indexWhere((DiagnosticLogShard s) => s.name == selectedShard) +
+            1;
+    final int selectedIndex =
+        (matchedIndex >= 0 && matchedIndex < labels.length) ? matchedIndex : 0;
+
     return Container(
-      height: 28,
+      height: isExpanded ? 32 : 28,
       padding: const EdgeInsets.symmetric(horizontal: 10),
+      alignment: isExpanded ? Alignment.centerLeft : null,
       decoration: BoxDecoration(
         color: tokens.fill,
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(isExpanded ? 10 : 9),
         border: Border.all(color: tokens.line),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String?>(
           value: selectedShard,
           isDense: true,
+          isExpanded: isExpanded,
           dropdownColor: tokens.surface,
           borderRadius: BorderRadius.circular(12),
           icon: Icon(
@@ -406,16 +449,46 @@ class _ShardDropdown extends StatelessWidget {
                 fontSize: 11,
                 color: tokens.textSecondary,
               ),
+          selectedItemBuilder: (BuildContext context) {
+            return List<Widget>.generate(labels.length, (int i) {
+              if (!isExpanded && i != selectedIndex) {
+                return const SizedBox.shrink();
+              }
+              final Widget label = Text(
+                labels[i],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              );
+              if (isExpanded) {
+                return Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: label,
+                );
+              }
+              if (maxLabelWidth != null) {
+                return ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxLabelWidth!),
+                  child: label,
+                );
+              }
+              return label;
+            });
+          },
           items: <DropdownMenuItem<String?>>[
             DropdownMenuItem<String?>(
               value: null,
-              child: Text('全部文件 (${shards.length})'),
+              child: Text(
+                labels[0],
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            for (final DiagnosticLogShard s in shards)
+            for (int i = 0; i < shards.length; i++)
               DropdownMenuItem<String?>(
-                value: s.name,
+                value: shards[i].name,
                 child: Text(
-                  '${s.name} (${formatDiagnosticsBytes(s.bytes)})',
+                  labels[i + 1],
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -862,22 +935,26 @@ class _DetailSectionBox extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              Expanded(
-                child: Text(
-                  title,
-                  style: textTheme.labelSmall?.copyWith(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.textTertiary,
-                  ),
+              Text(
+                title,
+                style: textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.textTertiary,
                 ),
               ),
-              Text(
-                trailingText,
-                style: textTheme.labelSmall?.copyWith(
-                  fontFamily: 'monospace',
-                  fontSize: 10.5,
-                  color: tokens.textTertiary,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  trailingText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: textTheme.labelSmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 10.5,
+                    color: tokens.textTertiary,
+                  ),
                 ),
               ),
             ],
@@ -972,8 +1049,10 @@ class _PaginationFooter extends StatelessWidget {
               ],
             ),
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               if (remainingCount > 0) ...<Widget>[
                 OutlinedButton(
@@ -993,8 +1072,7 @@ class _PaginationFooter extends StatelessWidget {
                   ),
                   child: Text('加载更多 (+$nextBatch)'),
                 ),
-                if (remainingCount > pageSize) ...<Widget>[
-                  const SizedBox(width: 8),
+                if (remainingCount > pageSize)
                   TextButton(
                     onPressed: onShowAll,
                     style: TextButton.styleFrom(
@@ -1007,7 +1085,6 @@ class _PaginationFooter extends StatelessWidget {
                     ),
                     child: Text('显示全部 ($remainingCount)'),
                   ),
-                ],
               ] else if (hasMoreHistory && onLoadMoreHistory != null)
                 OutlinedButton(
                   onPressed: loading ? null : onLoadMoreHistory,

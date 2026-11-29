@@ -294,6 +294,87 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('360 手机窄屏含多分片长文件名时，检视器标题不竖排挤压且筛选无溢出', (tester) async {
+      _setWindow(tester, const Size(360, 800));
+      const String longShardA = 'log-1732697564123456-0.jsonl';
+      const String longShardB = 'log-1732697564123457-1.jsonl';
+      final DiagnosticLogOverview mobileOverview = DiagnosticLogOverview(
+        available: true,
+        recordingEnabled: true,
+        totalBytes: 49152,
+        shards: const <DiagnosticLogShard>[
+          DiagnosticLogShard(name: longShardA, bytes: 24576, entryCount: 2),
+          DiagnosticLogShard(name: longShardB, bytes: 24576, entryCount: 1),
+        ],
+        entries: <DiagnosticLogEntry>[
+          DiagnosticLogEntry(
+            shardName: longShardA,
+            time: DateTime.utc(2026, 11, 27, 8, 52, 44),
+            sessionId: 'sid-mobile-long',
+            level: 'error',
+            event: 'chat.login_failed',
+            data: const <String, Object?>{
+              'durationMs': 13,
+              'network': 'direct',
+              'phase': 'ws_connect',
+              'errorType': 'SocketException',
+            },
+            rawJson: const <String, Object?>{
+              'schema': 2,
+              'event': 'chat.login_failed',
+            },
+          ),
+          DiagnosticLogEntry(
+            shardName: longShardB,
+            time: DateTime.utc(2026, 11, 27, 8, 28, 5),
+            sessionId: 'sid-mobile-long',
+            level: 'error',
+            event: 'parser.unknown_content',
+            data: const <String, Object?>{'rawType': 48},
+            rawJson: const <String, Object?>{
+              'schema': 2,
+              'event': 'parser.unknown_content',
+            },
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(_wrapDesktopApp(DiagnosticsPage(
+        key: const ValueKey<String>('mobile-long-shards'),
+        onInspect: () async => mobileOverview,
+        environment: const <String, Object?>{'platform': 'android'},
+        sessionId: 'sid-mobile-long',
+      )));
+      await tester.pumpAndSettle();
+
+      final Rect titleRect = tester.getRect(find.text('脱敏日志检视器'));
+      final Rect countRect = tester.getRect(find.text('显示 2 / 2 条'));
+      final Rect dropdownRect = tester.getRect(find.text('全部文件 (2)'));
+
+      // 标题与计数必须保持单行横向排布，不能被右侧分片下拉框挤压成单字竖排。
+      expect(titleRect.height, lessThan(28));
+      expect(titleRect.width, greaterThan(80));
+      expect(countRect.height, lessThan(24));
+      expect(countRect.width, greaterThan(60));
+      // 窄屏下分片下拉框换行到标题下方，位于标题和计数下面。
+      expect(dropdownRect.top, greaterThan(titleRect.bottom));
+
+      // 选择长文件名分片后依然无溢出。
+      await tester.ensureVisible(find.text('全部文件 (2)'));
+      await tester.tap(find.text('全部文件 (2)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('$longShardA (24.0 KB)').last);
+      await tester.pumpAndSettle();
+      expect(find.text('显示 1 / 2 条'), findsOneWidget);
+
+      // 展开日志详情，完整错误 JSON 头部长分片名不溢出。
+      await tester.ensureVisible(find.text('chat.login_failed'));
+      await tester.tap(find.text('chat.login_failed'));
+      await tester.pumpAndSettle();
+      expect(find.text('完整错误 JSON'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('清空日志确认后刷新为空态', (tester) async {
       _setWindow(tester, const Size(1280, 800));
       var cleared = false;
