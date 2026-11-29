@@ -1396,10 +1396,18 @@ class _DesktopProfileWorkbenchState extends State<_DesktopProfileWorkbench> {
           title: '日志与诊断',
           subtitle: '导出本地日志，帮助定位问题（占用 $logText）',
           trailing: OutlinedButton(
-            onPressed: () => Navigator.of(context).push(appPageRoute<void>(
-              settings: const RouteSettings(name: '/diagnostics'),
-              builder: (_) => const DiagnosticsPage(),
-            )),
+            onPressed: () async {
+              await Navigator.of(context).push(appPageRoute<void>(
+                settings: const RouteSettings(name: '/diagnostics'),
+                builder: (_) => const DiagnosticsPage(),
+              ));
+              if (mounted) {
+                try {
+                  final int logBytes = await AppLog.shared.sizeBytes();
+                  if (mounted) setState(() => _logBytes = logBytes);
+                } catch (_) {}
+              }
+            },
             style: OutlinedButton.styleFrom(
               foregroundColor: tokens.textSecondary,
               side: BorderSide(color: tokens.line),

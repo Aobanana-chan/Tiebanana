@@ -18,6 +18,10 @@ class Diagnostics with WidgetsBindingObserver {
   final Map<String, Object?> _environment = {};
   bool _observing = false;
 
+  /// 只读运行环境档案（与诊断包 `manifest.json` 的 `environment` 同源）。
+  Map<String, Object?> get environment =>
+      Map<String, Object?>.unmodifiable(_environment);
+
   Future<void> initialize() async {
     try {
       final directory = await getApplicationSupportDirectory();

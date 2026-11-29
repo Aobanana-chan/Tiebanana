@@ -230,8 +230,11 @@ class _BootstrapAppState extends State<BootstrapApp>
                                         onPressed: () =>
                                             Navigator.of(context).push(
                                           MaterialPageRoute<void>(
-                                              builder: (_) =>
-                                                  const DiagnosticsPage()),
+                                              builder: (_) => DiagnosticsPage(
+                                                    standalone: true,
+                                                    bootError:
+                                                        widget.boot.error,
+                                                  )),
                                         ),
                                         child: const Text('导出诊断日志'),
                                       )),

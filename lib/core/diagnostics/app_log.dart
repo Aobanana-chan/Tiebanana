@@ -128,9 +128,8 @@ class AppLog {
     final frames = stack
         ?.toString()
         .split('\n')
-        .where((line) =>
-            RegExp(r'^#\d+\s+[\w<>.$ =]+\s+\((?:package:|dart:)[\w./:-]+\)$')
-                .hasMatch(line))
+        .map((line) => line.trim())
+        .where(_isSafeStackFrame)
         .take(40)
         .toList();
     final line = jsonEncode({
@@ -141,7 +140,7 @@ class AppLog {
       'event': event,
       'data': safe,
       if (snapshot != null) 'snapshot': _safeStructure(snapshot),
-      if (frames != null) 'stack': frames,
+      if (frames != null && frames.isNotEmpty) 'stack': frames,
     });
     if (_pending.length >= 500) {
       _dropped++;
@@ -206,6 +205,16 @@ class AppLog {
             : null);
   }
 
+  static final RegExp _packageFramePattern = RegExp(
+    r'^#\d+\s+\S(?:.*\S)?\s+\((?:package:|dart:)[\w./:@+-]+\)$',
+  );
+  static final RegExp _aotFramePattern = RegExp(
+    r'^#\d+\s+abs\s+[0-9a-fA-F]+(?:\s+virt\s+[0-9a-fA-F]+)?(?:\s+[\w.$+<>:-]+)?$',
+  );
+
+  static bool _isSafeStackFrame(String line) =>
+      _packageFramePattern.hasMatch(line) || _aotFramePattern.hasMatch(line);
+
   static Object? _safeStructure(Object? input, [int depth = 0]) {
     if (depth > 12) return '<truncated>';
     if (input == null || input is bool) return input;
@@ -240,7 +249,13 @@ class AppLog {
   Future<void> _serial(Future<void> Function() work) {
     final next = _tail.then((_) => work());
     // 日志故障不允许递归进入全局错误处理。
-    _tail = next.catchError((Object _) {});
+    final guarded = next.catchError((Object _) {});
+    _tail = guarded;
+    guarded.whenComplete(() {
+      if (identical(_tail, guarded)) {
+        _tail = Zone.root.run(() => Future<void>.value());
+      }
+    });
     return next;
   }
 
@@ -327,6 +342,9 @@ class AppLog {
 
   /// 与写入共用队列，返回稳定的字节快照。
   Future<Map<String, List<int>>> snapshot() async {
+    if (!_available && _directory == null) {
+      throw StateError('日志目录不可用');
+    }
     final result = <String, List<int>>{};
     await _serial(() async {
       await _write();
@@ -341,8 +359,46 @@ class AppLog {
   }
 
   Future<int> sizeBytes() async {
+    if (!_available && _directory == null) {
+      throw StateError('日志目录不可用');
+    }
+    var total = 0;
+    await _serial(() async {
+      await _write();
+      if (!_available) throw StateError('日志目录不可用');
+      await _prune();
+      for (final file in await _files()) {
+        total += (await file.stat()).size;
+      }
+    });
+    if (!_available) throw StateError('日志目录不可用');
+    return total;
+  }
+
+  /// 读取并解析本地已脱敏的 JSON Lines 日志概览，供诊断界面展示。
+  ///
+  /// 传入 [maxEntries] 时仅完整解码最新的若干条记录，其余分片做轻量计数；
+  /// 非空日志统一在后台 isolate 解析。
+  Future<DiagnosticLogOverview> inspect({int? maxEntries}) async {
     final files = await snapshot();
-    return files.values.fold<int>(0, (total, bytes) => total + bytes.length);
+    if (files.isEmpty) {
+      return DiagnosticLogOverview(
+        available: true,
+        recordingEnabled: recordingEnabled,
+        totalBytes: 0,
+        shards: const <DiagnosticLogShard>[],
+        entries: const <DiagnosticLogEntry>[],
+        totalEntryCount: 0,
+        errorCount: 0,
+        warningCount: 0,
+      );
+    }
+    final payload = _InspectPayload(
+      files: files,
+      recordingEnabled: recordingEnabled,
+      maxEntries: maxEntries,
+    );
+    return compute(_parseInspectPayload, payload);
   }
 
   Future<void> clear() => _serial(() async {
@@ -357,4 +413,194 @@ class AppLog {
         _dropped = 0;
         _unknownContent.clear();
       });
+}
+
+/// 单个本地 `.jsonl` 日志分片的元信息。
+class DiagnosticLogShard {
+  const DiagnosticLogShard({
+    required this.name,
+    required this.bytes,
+    required this.entryCount,
+  });
+
+  final String name;
+  final int bytes;
+  final int entryCount;
+}
+
+/// 解析后的单条脱敏日志记录。
+class DiagnosticLogEntry {
+  const DiagnosticLogEntry({
+    required this.shardName,
+    required this.time,
+    required this.sessionId,
+    required this.level,
+    required this.event,
+    required this.data,
+    this.snapshot,
+    this.stack = const <String>[],
+    required this.rawJson,
+  });
+
+  final String shardName;
+  final DateTime? time;
+  final String sessionId;
+  final String level;
+  final String event;
+  final Map<String, Object?> data;
+  final Map<String, Object?>? snapshot;
+  final List<String> stack;
+  final Map<String, Object?> rawJson;
+}
+
+/// 本地诊断日志只读概览快照。
+class DiagnosticLogOverview {
+  const DiagnosticLogOverview({
+    required this.available,
+    required this.recordingEnabled,
+    required this.totalBytes,
+    required this.shards,
+    required this.entries,
+    int? totalEntryCount,
+    int? errorCount,
+    int? warningCount,
+  })  : _totalEntryCount = totalEntryCount,
+        _errorCount = errorCount,
+        _warningCount = warningCount;
+
+  final bool available;
+  final bool recordingEnabled;
+  final int totalBytes;
+  final List<DiagnosticLogShard> shards;
+  final List<DiagnosticLogEntry> entries;
+  final int? _totalEntryCount;
+  final int? _errorCount;
+  final int? _warningCount;
+
+  int get totalEntryCount => _totalEntryCount ?? entries.length;
+
+  bool get hasMoreEntries => totalEntryCount > entries.length;
+
+  int get errorCount =>
+      _errorCount ??
+      entries.where((e) => e.level.toLowerCase() == 'error').length;
+
+  int get warningCount =>
+      _warningCount ??
+      entries.where((e) => e.level.toLowerCase() != 'error').length;
+}
+
+class _InspectPayload {
+  const _InspectPayload({
+    required this.files,
+    required this.recordingEnabled,
+    this.maxEntries,
+  });
+
+  final Map<String, List<int>> files;
+  final bool recordingEnabled;
+  final int? maxEntries;
+}
+
+DiagnosticLogOverview _parseInspectPayload(_InspectPayload payload) {
+  final shards = <DiagnosticLogShard>[];
+  final entries = <DiagnosticLogEntry>[];
+  var totalBytes = 0;
+  var totalEntryCount = 0;
+  var errorCount = 0;
+  var warningCount = 0;
+  final maxEntries = payload.maxEntries;
+
+  for (final entry in payload.files.entries.toList().reversed) {
+    totalBytes += entry.value.length;
+    final text = utf8.decode(entry.value, allowMalformed: true);
+    final lines = const LineSplitter().convert(text);
+    var shardEntries = 0;
+
+    for (final line in lines.reversed) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+
+      if (maxEntries != null && entries.length >= maxEntries) {
+        if (trimmed.startsWith('{') && trimmed.contains('"event":')) {
+          shardEntries++;
+          totalEntryCount++;
+          if (trimmed.contains('"level":"warning"')) {
+            warningCount++;
+          } else {
+            errorCount++;
+          }
+        }
+        continue;
+      }
+
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is! Map) continue;
+        final rawJson = Map<String, Object?>.from(decoded);
+        final event = rawJson['event']?.toString();
+        if (event == null || event.isEmpty) continue;
+        final timeRaw = rawJson['time']?.toString();
+        final time = timeRaw == null ? null : DateTime.tryParse(timeRaw);
+        final dataRaw = rawJson['data'];
+        final data = dataRaw is Map
+            ? Map<String, Object?>.from(dataRaw)
+            : const <String, Object?>{};
+        final snapRaw = rawJson['snapshot'];
+        final snap = snapRaw is Map ? Map<String, Object?>.from(snapRaw) : null;
+        final stackRaw = rawJson['stack'];
+        final stack = stackRaw is List
+            ? stackRaw.map((e) => e.toString()).toList(growable: false)
+            : const <String>[];
+        final level = rawJson['level']?.toString() ?? 'error';
+
+        entries.add(DiagnosticLogEntry(
+          shardName: entry.key,
+          time: time,
+          sessionId: rawJson['sessionId']?.toString() ?? '',
+          level: level,
+          event: event,
+          data: data,
+          snapshot: snap,
+          stack: stack,
+          rawJson: rawJson,
+        ));
+        shardEntries++;
+        totalEntryCount++;
+        if (level.toLowerCase() == 'error') {
+          errorCount++;
+        } else {
+          warningCount++;
+        }
+      } catch (_) {
+        // 跳过局部损坏行，不影响其余记录展示与诊断包导出。
+      }
+    }
+
+    shards.add(DiagnosticLogShard(
+      name: entry.key,
+      bytes: entry.value.length,
+      entryCount: shardEntries,
+    ));
+  }
+
+  entries.sort((a, b) {
+    final at = a.time;
+    final bt = b.time;
+    if (at == null && bt == null) return 0;
+    if (at == null) return 1;
+    if (bt == null) return -1;
+    return bt.compareTo(at);
+  });
+
+  return DiagnosticLogOverview(
+    available: true,
+    recordingEnabled: payload.recordingEnabled,
+    totalBytes: totalBytes,
+    shards: shards,
+    entries: entries,
+    totalEntryCount: totalEntryCount,
+    errorCount: errorCount,
+    warningCount: warningCount,
+  );
 }

@@ -20,9 +20,17 @@ void main() {
 
   test('已处理网络/业务失败不记录，未捕获异常仍记录', () async {
     await log.initialize(directory);
-    final error = DioException(requestOptions: RequestOptions(path: '/'), type: DioExceptionType.connectionTimeout);
+    final error = DioException(
+        requestOptions: RequestOptions(path: '/'),
+        type: DioExceptionType.connectionTimeout);
     log.error('sign.failed', error, null);
-    log.error('publish.reply_failed', NetAPIError(type: NetAPIErrorType.actionFalied, redoTimes: 0, errorMessage: 'secret'), null);
+    log.error(
+        'publish.reply_failed',
+        NetAPIError(
+            type: NetAPIErrorType.actionFalied,
+            redoTimes: 0,
+            errorMessage: 'secret'),
+        null);
     expect(await log.snapshot(), isEmpty);
     log.error('uncaught.zone', error, null);
     expect((await log.snapshot()).length, 1);
@@ -156,5 +164,70 @@ void main() {
     expect(rows.single, contains('999'));
     expect(rows.single, contains('"tid":"123"'));
     expect(jsonDecode(rows.single)['snapshot'], isA<Map>());
+  });
+
+  test('inspect 解析分片与脱敏条目，跳过损坏行并按时间倒序', () async {
+    await log.initialize(directory);
+    log.error('uncaught.flutter', StateError('boom'), StackTrace.current,
+        data: {'route': 'threadPage'});
+    log.protocolException('parser.unknown_content', {
+      'parser': 'post_content',
+      'rawType': 48,
+      'snapshot': {'text': 'secret', 'type': 48},
+    });
+    await log.flush();
+    // 追加一行损坏 JSON 验证容错。
+    final files = await directory
+        .list()
+        .where((e) => e.path.endsWith('.jsonl'))
+        .cast<File>()
+        .toList();
+    await files.first.writeAsString('{broken-json\n', mode: FileMode.append);
+
+    final overview = await log.inspect();
+    expect(overview.available, isTrue);
+    expect(overview.shards.length, 1);
+    expect(overview.entries.length, 2);
+    expect(overview.errorCount, 2);
+    expect(overview.entries.map((e) => e.event),
+        containsAll(['uncaught.flutter', 'parser.unknown_content']));
+    final parserEntry =
+        overview.entries.firstWhere((e) => e.event == 'parser.unknown_content');
+    expect(parserEntry.snapshot?['stringsRedacted'], isTrue);
+  });
+
+  test('inspect(maxEntries) 限制解码数量同时保留准确总计数', () async {
+    await log.initialize(directory);
+    for (var i = 0; i < 12; i++) {
+      log.record('test.err_$i', level: 'error', data: {'requestId': '$i'});
+    }
+    await log.flush();
+
+    final overview = await log.inspect(maxEntries: 5);
+    expect(overview.entries.length, 5);
+    expect(overview.totalEntryCount, 12);
+    expect(overview.errorCount, 12);
+    expect(overview.hasMoreEntries, isTrue);
+  });
+
+  test('保留 get/set/运算符、CRLF 与 Release AOT 栈帧，仍过滤本地路径', () async {
+    await log.initialize(directory);
+    log.error(
+      'uncaught.flutter',
+      StateError('boom'),
+      StackTrace.fromString(
+        '#0      _Foo.get:bar (package:tiebanana/a.dart:10:5)\r\n'
+        '#1      List.[] (dart:core-patch/growable_array.dart:142:5)\r\n'
+        '#2      abs 00007ff612345678 virt 0000000000123456 _kDartIsolateSnapshotInstructions+0x1234\r\n'
+        '#3      local (file:///C:/Users/private/main.dart:2:3)\r\n',
+      ),
+    );
+    final overview = await log.inspect();
+    final stack = overview.entries.single.stack;
+    expect(stack.length, 3);
+    expect(stack[0], contains('_Foo.get:bar'));
+    expect(stack[1], contains('List.[]'));
+    expect(stack[2], contains('abs 00007ff612345678'));
+    expect(stack.join('\n'), isNot(contains('private')));
   });
 }
