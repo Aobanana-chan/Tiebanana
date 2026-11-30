@@ -312,6 +312,9 @@ class ThreadPageMainState extends State<ThreadPageMain>
 
   ///收藏状态。底部条与卡片菜单共用，退出时的续读弹窗也读这里。
   late final ValueNotifier<bool> _stored;
+
+  ///与 `info.thread.storeCount` 对应的基准收藏状态，供本地增减显示用。
+  late bool _storedBase;
   bool _confirmingExit = false;
   double _exitSwipeDistance = 0;
 
@@ -425,6 +428,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
     info.hasMore = _normalHasMore;
     info.hasPrev = _normalHasPrev;
 
+    _storedBase = info.isStored;
     _stored = ValueNotifier<bool>(info.isStored);
     _stored.addListener(_storeChanged);
     _threadAgree ??= _createThreadAgree();
@@ -606,6 +610,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
     info.avatar = page.avatar;
     // 收藏状态只由成功的主帖响应更新。
     info.isStored = page.isStored;
+    _storedBase = page.isStored;
     _stored.value = page.isStored;
     if (onlyLz) {
       if (pn >= _lzBottomPn) _lzHasMore = page.page.hasMore;
@@ -931,6 +936,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
     // 非首页响应通常不带帖元数据（tid 为 0），避免覆盖投票 / 收藏数。
     if (page.tid == info.tid && page.title.isNotEmpty) {
       info.thread = page.thread;
+      _storedBase = page.isStored;
     }
     _scheduleVisiblePageSync();
   }
@@ -1060,7 +1066,10 @@ class ThreadPageMainState extends State<ThreadPageMain>
           stored: isStored && (Global.setting.markedCache ?? true));
       if (!mounted) return;
       // 只更新帖元数据（投票状态 / 票数），不动已读楼层与滚动位置。
-      setState(() => info.thread = page.thread);
+      setState(() {
+        info.thread = page.thread;
+        _storedBase = page.isStored;
+      });
     } catch (_) {
       // 投票已经成功；刷新失败时保留旧卡片，下次手动刷新会补上。
     }
@@ -1305,6 +1314,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
       info.page = page.page;
       if (page.tid == info.tid && page.title.isNotEmpty) {
         info.thread = page.thread;
+        _storedBase = page.isStored;
       }
 
       if (lz) {
@@ -2036,7 +2046,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
                 storedNotifier: _stored,
                 agreeController: _threadAgree,
                 storeCount: info.thread.storeCount,
-                initiallyStored: info.isStored,
+                initiallyStored: _storedBase,
                 draft: _replyDraft,
               )
             ],
@@ -2045,6 +2055,10 @@ class ThreadPageMainState extends State<ThreadPageMain>
       ),
     );
   }
+
+  int _displayStoreCount(bool stored) =>
+      (info.thread.storeCount + (stored ? 1 : 0) - (_storedBase ? 1 : 0))
+          .clamp(0, 1 << 53);
 
   Future<void> _toggleStoreDesktop() async {
     final bool next = !_stored.value;
@@ -2369,7 +2383,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
             storedNotifier: _stored,
             agreeController: _threadAgree,
             storeCount: info.thread.storeCount,
-            initiallyStored: info.isStored,
+            initiallyStored: _storedBase,
             draft: _replyDraft,
           ),
       ],
@@ -2614,15 +2628,11 @@ class ThreadPageMainState extends State<ThreadPageMain>
                     child: ValueListenableBuilder<bool>(
                       valueListenable: _stored,
                       builder: (BuildContext context, bool stored, _) {
-                        final int count = (info.thread.storeCount +
-                                (stored ? 1 : 0) -
-                                (info.isStored ? 1 : 0))
-                            .clamp(0, 1 << 53);
                         return _SideStatBtn(
                           icon: stored
                               ? Icons.star_rounded
                               : Icons.star_border_rounded,
-                          count: threadCountText(count),
+                          count: threadCountText(_displayStoreCount(stored)),
                           label: stored ? '已收藏' : '收藏',
                           active: stored,
                           onTap: _toggleStoreDesktop,

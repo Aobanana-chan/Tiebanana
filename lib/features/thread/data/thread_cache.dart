@@ -258,8 +258,17 @@ class ThreadCache {
       _safeWrite(() async {
         final j = await _read(uid, tid);
         if (j == null) return;
+        final page = j['page'] as Map<String, dynamic>?;
+        if (page != null) {
+          final bool prevStored = page['isStored'] == true;
+          if (prevStored != stored) {
+            final int prevCount = (page['storeCount'] as int?) ?? 0;
+            page['storeCount'] =
+                (prevCount + (stored ? 1 : -1)).clamp(0, 1 << 53);
+          }
+          page['isStored'] = stored;
+        }
         j['stored'] = stored && keepLongTerm;
-        j['page']['isStored'] = stored;
         // 取消收藏后给予一天短期保留期。
         if (!stored) j['updated'] = _now().millisecondsSinceEpoch;
         await _write(uid, tid, j);

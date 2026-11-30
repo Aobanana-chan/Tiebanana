@@ -123,7 +123,12 @@ void main() {
     expect((await cache.storedThreads('a')).single.id, '123');
     await cache.setStored('a', '123', false);
     expect((await cache.read('a', '123'))!.isStored, isFalse);
+    expect((await cache.read('a', '123'))!.thread.storeCount, 9);
     expect(await cache.storedThreads('a'), isEmpty);
+    await cache.setStored('a', '123', true);
+    await cache.setStored('a', '123', true);
+    expect((await cache.read('a', '123'))!.thread.storeCount, 10);
+    await cache.setStored('a', '123', false);
     now = now.add(const Duration(days: 1));
     expect(await cache.read('a', '123'), isNull);
   });
