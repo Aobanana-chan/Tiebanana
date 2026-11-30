@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -111,6 +112,7 @@ Future<GlobalKey<ThreadPageMainState>> _mountThread(
   WidgetTester tester,
   TiebaThreadPage initial, {
   Size size = const Size(390, 640),
+  TextScaler? textScaler,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -131,6 +133,12 @@ Future<GlobalKey<ThreadPageMainState>> _mountThread(
         debugShowCheckedModeBanner: false,
         scaffoldMessengerKey: Fluttertoast.messengerKey,
         theme: TiebananaTheme.light(seedOf('blue'), 16),
+        builder: textScaler == null
+            ? null
+            : (BuildContext context, Widget? child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+                  child: child!,
+                ),
         home: Scaffold(
           body: ThreadPageMain(
             key: key,
@@ -325,5 +333,47 @@ void main() {
     pos.jumpTo(0);
     await tester.pumpAndSettle();
     expect(find.text('第 1 / 2 页'), findsNWidgets(2));
+  });
+
+  testWidgets('手机端排序栏与页码芯片同排完整显示且不截断', (WidgetTester tester) async {
+    await _mountThread(
+      tester,
+      _page(12, totalPage: 120),
+      size: const Size(412, 640),
+    );
+
+    final Finder chipText = find.text('第 12 / 120 页');
+    expect(chipText, findsOneWidget);
+
+    final RenderParagraph paragraph =
+        tester.renderObject<RenderParagraph>(chipText);
+    expect(paragraph.didExceedMaxLines, isFalse);
+
+    final Rect lastSortRect = tester.getRect(find.text('倒序'));
+    final Rect chipRect = tester.getRect(find.byTooltip('页码跳转'));
+    expect(chipRect.left, greaterThan(lastSortRect.right));
+    expect((chipRect.center.dy - lastSortRect.center.dy).abs(), lessThan(4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏大字体下页码芯片自动换行且文字完整不溢出', (WidgetTester tester) async {
+    await _mountThread(
+      tester,
+      _page(123, totalPage: 456),
+      size: const Size(360, 640),
+      textScaler: const TextScaler.linear(1.3),
+    );
+
+    final Finder chipText = find.text('第 123 / 456 页');
+    expect(chipText, findsOneWidget);
+
+    final RenderParagraph paragraph =
+        tester.renderObject<RenderParagraph>(chipText);
+    expect(paragraph.didExceedMaxLines, isFalse);
+
+    final Rect lastSortRect = tester.getRect(find.text('倒序'));
+    final Rect chipRect = tester.getRect(find.byTooltip('页码跳转'));
+    expect(chipRect.top, greaterThanOrEqualTo(lastSortRect.bottom));
+    expect(tester.takeException(), isNull);
   });
 }

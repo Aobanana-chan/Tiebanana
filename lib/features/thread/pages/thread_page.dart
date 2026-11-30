@@ -1616,26 +1616,37 @@ class ThreadPageMainState extends State<ThreadPageMain>
         TiebananaMetrics.pageGutter,
         TiebananaMetrics.gapSm,
       ),
-      child: Row(
-        children: <Widget>[
-          for (int i = 0; i < labels.length; i++) ...<Widget>[
-            if (i != 0) const SizedBox(width: 6),
-            _SortButton(
-              label: labels[i],
-              active: _sortMode == i,
-              onTap: () => setState(() => _sortMode = i),
+      child: SizedBox(
+        width: double.infinity,
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (int i = 0; i < labels.length; i++) ...<Widget>[
+                    if (i != 0) const SizedBox(width: 6),
+                    _SortButton(
+                      label: labels[i],
+                      active: _sortMode == i,
+                      onTap: () => setState(() => _sortMode = i),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ],
-          const SizedBox(width: 8),
-          const Spacer(),
-          Flexible(
-            fit: FlexFit.loose,
-            child: _PageJumpChip(
+            _PageJumpChip(
               label: _pageLabel(_visiblePage, _currentTotalPage),
               onTap: _openJumpPageDialog,
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
