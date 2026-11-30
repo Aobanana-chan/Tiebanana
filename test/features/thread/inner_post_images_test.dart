@@ -108,4 +108,55 @@ void main() {
     await tester.tap(find.text('配图说明', findRichText: true));
     expect(tapped, isTrue);
   });
+
+  testWidgets('点击楼中楼图片使用 Hero 动画路由打开与返回，同链接多图不冲突', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final duplicated = [
+      TiebaImageContent(
+        src: 'https://test.invalid/same-thumb.jpg',
+        bigCdnSrc: 'https://test.invalid/same-display.jpg',
+        originSrc: 'https://test.invalid/same-origin.jpg',
+      ),
+      TiebaImageContent(
+        src: 'https://test.invalid/same-thumb.jpg',
+        bigCdnSrc: 'https://test.invalid/same-display.jpg',
+        originSrc: 'https://test.invalid/same-origin.jpg',
+      ),
+    ];
+    await mount(tester, duplicated);
+
+    final heroes = tester.widgetList<Hero>(find.byType(Hero)).toList();
+    expect(heroes, hasLength(2));
+    expect(heroes[0].tag, isNot(heroes[1].tag));
+
+    final secondThumb = find.byType(ExtendedImage).last;
+    final thumbWidth = tester.getSize(secondThumb).width;
+
+    await tester.tap(secondThumb);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final flyingImage = find.byWidgetPredicate((w) =>
+        w is ExtendedImage &&
+        w.image is ExtendedNetworkImageProvider &&
+        (w.image as ExtendedNetworkImageProvider).url ==
+            'https://test.invalid/same-display.jpg');
+    expect(tester.getSize(flyingImage).width,
+        allOf(greaterThan(thumbWidth), lessThan(390)));
+
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(ZoomedImgExplorer), findsOneWidget);
+    expect(tester.getSize(flyingImage).width, closeTo(390, .1));
+
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(flyingImage).width,
+        allOf(greaterThan(thumbWidth), lessThan(390)));
+
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(ZoomedImgExplorer), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

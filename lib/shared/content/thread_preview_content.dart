@@ -7,6 +7,7 @@ import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/content/special_span.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
+import 'package:tiebanana/shared/media/image_load_fade.dart';
 import 'package:tiebanana/shared/media/video_player.dart';
 
 /// 列表摘要保留表情资源与动态表情地址。
@@ -224,8 +225,17 @@ class _VideoPreviewState extends State<_VideoPreview> {
           color: tokens.quoteBackground,
           child: Stack(fit: StackFit.expand, children: [
             if (video?.cover?.isNotEmpty ?? false)
-              ExtendedImage.network(video!.cover!,
-                  fit: BoxFit.cover, cache: true),
+              ExtendedImage.network(
+                video!.cover!,
+                fit: BoxFit.cover,
+                cache: true,
+                loadStateChanged: (ExtendedImageState state) {
+                  if (state.extendedImageLoadState == LoadState.completed) {
+                    return ImageLoadFade.fromState(state);
+                  }
+                  return const SizedBox.shrink();
+                },
+              ),
             Center(
               child: ExcludeSemantics(
                 child: LayoutBuilder(

@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
@@ -24,6 +25,7 @@ import 'package:tiebanana/features/thread/widgets/thread_common.dart';
 import 'package:tiebanana/features/thread/widgets/thread_reply_bar.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
 import 'package:tiebanana/shared/content/tieba_parser.dart';
+import 'package:tiebanana/shared/media/image_load_fade.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/features/thread/widgets/thread_poll_card.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
@@ -907,21 +909,34 @@ class InnerPost extends StatelessWidget {
 }
 
 /// 楼层内只展示小图；查看器仍可浏览该回复的全部有效图片。
-class _InnerPostImages extends StatelessWidget {
+class _InnerPostImages extends StatefulWidget {
   const _InnerPostImages({required this.images});
 
   final List<TiebaImageContent> images;
   static const int _limit = 4;
 
-  void _openImage(BuildContext context, TiebaImageContent image) {
-    final valid =
-        images.where((part) => part.displaySrc.trim().isNotEmpty).toList();
+  @override
+  State<_InnerPostImages> createState() => _InnerPostImagesState();
+}
+
+class _InnerPostImagesState extends State<_InnerPostImages> {
+  late final String _heroTagSalt = const Uuid().v4();
+
+  Object _heroTagFor(int index) => 'inner-post-$_heroTagSalt-$index';
+
+  void _openImage(BuildContext context, int index) {
+    final image = widget.images[index];
+    final valid = widget.images
+        .where((part) => part.displaySrc.trim().isNotEmpty)
+        .toList();
+    final validIndex = valid.indexOf(image);
     Navigator.of(context).push(ImageExplorerRoute(
       builder: (_) => ZoomedImgExplorer(
         imgUrls: valid.map((part) => part.displaySrc).toList(),
         highQualityUrls: valid.map((part) => part.originalSrc).toList(),
-        index: valid.indexOf(image),
-        heroTagSalt: 'inner-post-${identityHashCode(images)}',
+        index: validIndex < 0 ? 0 : validIndex,
+        heroTagSalt: _heroTagSalt,
+        heroTag: _heroTagFor(index),
       ),
     ));
   }
@@ -930,70 +945,84 @@ class _InnerPostImages extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = TiebananaTokens.of(context);
     final pictureSetting = Global.setting.pictureLoadSetting;
+    final images = widget.images;
     return LayoutBuilder(builder: (context, constraints) {
       final side = ((constraints.maxWidth - 18) / 4).clamp(0.0, 72.0);
       return Wrap(
         spacing: 6,
         runSpacing: 6,
         children: [
-          for (var i = 0; i < images.length && i < _limit; i++)
+          for (var i = 0; i < images.length && i < _InnerPostImages._limit; i++)
             Semantics(
               label: '查看第 ${i + 1} 张图片，共 ${images.length} 张',
               button: images[i].displaySrc.trim().isNotEmpty,
               child: GestureDetector(
                 onTap: images[i].displaySrc.trim().isEmpty
                     ? null
-                    : () => _openImage(context, images[i]),
-                child: ClipRRect(
-                  borderRadius: TiebananaMetrics.brCtl,
-                  child: SizedBox.square(
-                    dimension: side,
-                    child: ColoredBox(
-                      color: tokens.surface,
-                      child: Stack(fit: StackFit.expand, children: [
-                        if (images[i].displaySrc.trim().isEmpty ||
-                            (pictureSetting == 1 &&
-                                images[i].bsizeValue >= 0x100000))
-                          Center(
-                              child: Text('[图片]',
-                                  style:
-                                      TextStyle(color: tokens.textSecondary)))
-                        else
-                          ExtendedImage.network(
-                            pictureSetting == 2
-                                ? images[i].displaySrc
-                                : images[i].lowFlowSrc,
-                            cache: true,
-                            fit: BoxFit.cover,
-                            loadStateChanged: (state) {
-                              switch (state.extendedImageLoadState) {
-                                case LoadState.completed:
-                                  return null;
-                                case LoadState.failed:
-                                  return Center(
-                                      child: Text('[图片]',
-                                          style: TextStyle(
-                                              color: tokens.textSecondary)));
-                                case LoadState.loading:
-                                  return Center(
-                                      child: Icon(Icons.image_outlined,
-                                          color: tokens.textTertiary,
-                                          size: 20));
-                              }
-                            },
-                          ),
-                        if (i == _limit - 1 && images.length > _limit)
-                          IgnorePointer(
-                            child: ColoredBox(
-                              color: Colors.black54,
-                              child: Center(
-                                  child: Text('+${images.length - _limit}',
-                                      style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w600))),
-                            ),
-                          ),
-                      ]),
+                    : () => _openImage(context, i),
+                child: HeroMode(
+                  enabled: images[i].displaySrc.trim().isNotEmpty,
+                  child: Hero(
+                    tag: _heroTagFor(i),
+                    child: ClipRRect(
+                      borderRadius: TiebananaMetrics.brCtl,
+                      child: SizedBox.square(
+                        dimension: side,
+                        child: ColoredBox(
+                          color: tokens.surface,
+                          child: Stack(fit: StackFit.expand, children: [
+                            if (images[i].displaySrc.trim().isEmpty ||
+                                (pictureSetting == 1 &&
+                                    images[i].bsizeValue >= 0x100000))
+                              Center(
+                                  child: Text('[图片]',
+                                      style: TextStyle(
+                                          color: tokens.textSecondary)))
+                            else
+                              ExtendedImage.network(
+                                pictureSetting == 2
+                                    ? images[i].displaySrc
+                                    : images[i].lowFlowSrc,
+                                cache: true,
+                                fit: BoxFit.cover,
+                                loadStateChanged: (state) {
+                                  switch (state.extendedImageLoadState) {
+                                    case LoadState.completed:
+                                      return ImageLoadFade.fromState(
+                                        state,
+                                        placeholder:
+                                            ColoredBox(color: tokens.surface),
+                                      );
+                                    case LoadState.failed:
+                                      return Center(
+                                          child: Text('[图片]',
+                                              style: TextStyle(
+                                                  color:
+                                                      tokens.textSecondary)));
+                                    case LoadState.loading:
+                                      return Center(
+                                          child: Icon(Icons.image_outlined,
+                                              color: tokens.textTertiary,
+                                              size: 20));
+                                  }
+                                },
+                              ),
+                            if (i == _InnerPostImages._limit - 1 &&
+                                images.length > _InnerPostImages._limit)
+                              IgnorePointer(
+                                child: ColoredBox(
+                                  color: Colors.black54,
+                                  child: Center(
+                                      child: Text(
+                                          '+${images.length - _InnerPostImages._limit}',
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w600))),
+                                ),
+                              ),
+                          ]),
+                        ),
+                      ),
                     ),
                   ),
                 ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/app/navigation/route_names.dart';
+import 'package:tiebanana/shared/media/image_load_fade.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
@@ -449,6 +450,12 @@ class _DesktopPhotoGrid extends StatelessWidget {
               fit: BoxFit.fitWidth,
               cache: true,
               loadStateChanged: (ExtendedImageState state) {
+                if (state.extendedImageLoadState == LoadState.completed) {
+                  return ImageLoadFade.fromState(
+                    state,
+                    placeholder: ColoredBox(color: tokens.fill),
+                  );
+                }
                 if (state.extendedImageLoadState == LoadState.loading) {
                   return AspectRatio(aspectRatio: placeholderRatio);
                 }
@@ -496,6 +503,12 @@ class _DesktopPhotoGrid extends StatelessWidget {
                     fit: BoxFit.cover,
                     cache: true,
                     loadStateChanged: (ExtendedImageState state) {
+                      if (state.extendedImageLoadState == LoadState.completed) {
+                        return ImageLoadFade.fromState(
+                          state,
+                          placeholder: ColoredBox(color: tokens.fill),
+                        );
+                      }
                       if (state.extendedImageLoadState == LoadState.failed) {
                         return Center(
                           child: Icon(Icons.image_not_supported_outlined,

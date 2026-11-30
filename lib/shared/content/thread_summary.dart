@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:animate_do/animate_do.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:extended_text/extended_text.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +7,7 @@ import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/media/animated_image_probe.dart';
+import 'package:tiebanana/shared/media/image_load_fade.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/content/tieba_parser.dart';
 import 'package:tiebanana/features/profile/state/profile_events.dart';
@@ -656,6 +656,10 @@ class Thumbnail extends StatefulWidget {
 
   ///圆角。动态卡片用 12，贴内嵌图沿用更小的 5。
   final double radius;
+
+  ///图片尺寸 `"宽,高"`，用于在加载完成前按比例占位。
+  final String? bsize;
+
   const Thumbnail(
       {super.key,
       required this.imgs,
@@ -666,7 +670,18 @@ class Thumbnail extends StatefulWidget {
       this.padding = const EdgeInsets.symmetric(horizontal: 2.5),
       this.animated = false,
       this.gifBadgeMargin = const EdgeInsets.all(4),
-      this.radius = 5});
+      this.radius = 5,
+      this.bsize});
+
+  ///从 `"宽,高"` 格式字符串解析宽高比，缺失或非法时返回 null。
+  static double? aspectRatioOf(String? bsize) {
+    final List<String> parts = (bsize ?? '').split(',');
+    if (parts.length != 2) return null;
+    final double? w = double.tryParse(parts[0].trim());
+    final double? h = double.tryParse(parts[1].trim());
+    if (w == null || h == null || w <= 0 || h <= 0) return null;
+    return w / h;
+  }
 
   @override
   _ThumbnailState createState() => _ThumbnailState();
@@ -739,36 +754,87 @@ class _ThumbnailState extends State<Thumbnail> {
                 child: Stack(
                   fit: StackFit.passthrough,
                   children: <Widget>[
-                    FadeIn(
-                        child: Hero(
+                    Hero(
                       tag: widget.img + heroTagSalt,
                       child: LayoutBuilder(
                         builder:
                             (BuildContext context, BoxConstraints constraints) {
+                          final bool preSizeByAspectRatio =
+                              !constraints.hasBoundedHeight &&
+                                  constraints.hasBoundedWidth &&
+                                  constraints.maxWidth > 0 &&
+                                  widget.fit == BoxFit.fitWidth;
+                          final double placeholderRatio =
+                              Thumbnail.aspectRatioOf(widget.bsize) ??
+                                  (16 / 9);
                           return Container(
                             constraints: constraints,
                             child: ExtendedImage.network(
                               widget.img,
+                              width: preSizeByAspectRatio
+                                  ? constraints.maxWidth
+                                  : null,
                               fit: widget.fit,
                               cache: true,
                               clearMemoryCacheIfFailed: true,
-                              // 加载失败时显示中性占位。
+                              // 加载中和加载失败时保持占位尺寸，加载完成后淡入显示，避免卡片跳动或闪现。
                               loadStateChanged: (ExtendedImageState state) {
                                 if (state.extendedImageLoadState ==
                                     LoadState.completed) {
                                   _ensureAnimatedProbe();
+                                  return ImageLoadFade.fromState(
+                                    state,
+                                    placeholder: ColoredBox(color: tokens.fill),
+                                  );
+                                }
+                                if (state.extendedImageLoadState ==
+                                    LoadState.loading) {
+                                  if (preSizeByAspectRatio) {
+                                    return AspectRatio(
+                                      aspectRatio: placeholderRatio,
+                                      child: ColoredBox(
+                                        color: tokens.fill,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.image_outlined,
+                                            size: 22,
+                                            color: tokens.textTertiary,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  if (constraints.hasTightWidth &&
+                                      constraints.hasTightHeight) {
+                                    return ColoredBox(color: tokens.fill);
+                                  }
+                                  return null;
                                 }
                                 if (state.extendedImageLoadState ==
                                     LoadState.failed) {
+                                  if (preSizeByAspectRatio) {
+                                    return AspectRatio(
+                                      aspectRatio: placeholderRatio,
+                                      child: ColoredBox(
+                                        color: tokens.fill,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.image_not_supported_outlined,
+                                            size: 20,
+                                            color: tokens.textTertiary,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  }
                                   return Container(
                                     constraints: constraints,
                                     alignment: Alignment.center,
-                                    color: TiebananaTokens.of(context).fill,
+                                    color: tokens.fill,
                                     child: Icon(
                                       Icons.image_not_supported_outlined,
                                       size: 20,
-                                      color: TiebananaTokens.of(context)
-                                          .textTertiary,
+                                      color: tokens.textTertiary,
                                     ),
                                   );
                                 }
@@ -778,7 +844,7 @@ class _ThumbnailState extends State<Thumbnail> {
                           );
                         },
                       ),
-                    )),
+                    ),
                     if (showGifBadge)
                       Positioned(
                         right: widget.gifBadgeMargin.right,
