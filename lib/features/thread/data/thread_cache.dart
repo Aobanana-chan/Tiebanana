@@ -64,16 +64,26 @@ class ThreadCache {
     }
   }
 
-  Future<TiebaThreadPage?> read(String uid, String tid) async {
+  Future<TiebaThreadPage?> read(String uid, String tid,
+      {String? targetPid}) async {
     try {
       final j = await _lock.synchronized(() => _read(uid, tid));
       if (j == null || j['page'] == null) return null;
       final page = ThreadCacheCodec.readPage(j['page']);
       final normal = page.postPage.keys.where((k) => k > 0).toList()..sort();
       if (normal.isNotEmpty) {
-        final pn = normal.contains(page.page.currentPage)
+        int pn = normal.contains(page.page.currentPage)
             ? page.page.currentPage
             : normal.first;
+        if (targetPid != null && targetPid.isNotEmpty) {
+          for (final int k in normal) {
+            if (page.postPage[k]!
+                .any((TiebaThreadPagePost p) => p.id == targetPid)) {
+              pn = k;
+              break;
+            }
+          }
+        }
         page.posts = page.postPage[pn]!;
         final bounds = j['bounds'] as Map<String, dynamic>?;
         page.page = bounds?['$pn'] == null
@@ -96,14 +106,57 @@ class ThreadCache {
   ///
   /// [markMissingDeleted] 为 true 时表示 [fresh] 是同一页的完整响应：旧列表里
   /// 没被返回、也不在 [aliveIds]（同一模式下其它已缓存页）中的条目标记为已删除。
+  /// 对于楼层列表，若 [hasPrev] / [hasMore] 为 true，超出本次分页楼层边界的
+  /// 旧楼层（如前序删楼导致的跨页前移，或 pid 定位带入的后续页楼层）不标为删除。
   /// 缓存内容继续保留，界面据此提示删除状态。
   static List<T> mergePosts<T extends TiebaPost>(List<T> old, List<T> fresh,
       {bool markMissingDeleted = false,
-      Set<String> aliveIds = const <String>{}}) {
+      Set<String> aliveIds = const <String>{},
+      bool hasPrev = false,
+      bool hasMore = false}) {
     final Set<String> freshIds = <String>{for (final p in fresh) p.id};
-    if (markMissingDeleted) {
+    int? minFreshFloor;
+    int? maxFreshFloor;
+    if (markMissingDeleted && (hasPrev || hasMore)) {
+      bool hasFloorAboveFirst = false;
+      for (final T p in fresh) {
+        if (p is TiebaThreadPagePost) {
+          final int? f = int.tryParse(p.floor ?? '');
+          if (f != null && f > 1) {
+            hasFloorAboveFirst = true;
+            break;
+          }
+        }
+      }
+      for (final T p in fresh) {
+        if (p is TiebaThreadPagePost) {
+          final int? f = int.tryParse(p.floor ?? '');
+          if (f == null || f <= 0) continue;
+          // 部分接口会在后续页附带 1 楼；计算本页起始楼层时忽略 1 楼。
+          if (hasPrev && hasFloorAboveFirst && f == 1) continue;
+          if (minFreshFloor == null || f < minFreshFloor) {
+            minFreshFloor = f;
+          }
+          if (maxFreshFloor == null || f > maxFreshFloor) {
+            maxFreshFloor = f;
+          }
+        }
+      }
+    }
+    if (markMissingDeleted && (fresh.isNotEmpty || !hasPrev)) {
       for (final T p in old) {
         if (!freshIds.contains(p.id) && !aliveIds.contains(p.id)) {
+          if (p is TiebaThreadPagePost) {
+            final int? f = int.tryParse(p.floor ?? '');
+            if (f != null && f > 0) {
+              if (hasPrev && minFreshFloor != null && f < minFreshFloor) {
+                continue;
+              }
+              if (hasMore && maxFreshFloor != null && f > maxFreshFloor) {
+                continue;
+              }
+            }
+          }
           p.isDeleted = true;
         }
       }
@@ -126,6 +179,27 @@ class ThreadCache {
               int.tryParse((b as TiebaThreadPagePost).floor ?? '') ?? 0));
     }
     return merged;
+  }
+
+  /// 其它页曾被误标为已删除的楼层，在后续请求确认仍存在时清除删除标记。
+  static void revivePosts(
+      Map<int, List<TiebaThreadPagePost>> postPage,
+      int currentKey,
+      Iterable<String> aliveIds) {
+    final Set<String> alive =
+        aliveIds is Set<String> ? aliveIds : aliveIds.toSet();
+    if (alive.isEmpty) return;
+    for (final MapEntry<int, List<TiebaThreadPagePost>> entry
+        in postPage.entries) {
+      if (entry.key == currentKey || (entry.key < 0) != (currentKey < 0)) {
+        continue;
+      }
+      for (final TiebaThreadPagePost post in entry.value) {
+        if (post.isDeleted && alive.contains(post.id)) {
+          post.isDeleted = false;
+        }
+      }
+    }
   }
 
   /// 服务端返回的楼中楼是否已包含全部回复。
@@ -151,12 +225,16 @@ class ThreadCache {
         };
         final posts = mergePosts<TiebaThreadPagePost>(
             pages[key] ?? [], fresh.posts,
-            markMissingDeleted: completePage, aliveIds: aliveIds);
+            markMissingDeleted: completePage,
+            aliveIds: aliveIds,
+            hasPrev: fresh.page.hasPrev,
+            hasMore: fresh.page.hasMore);
         // 新响应对象不与磁盘读出的对象共享聚合状态。
         final snapshot =
             ThreadCacheCodec.readPage(ThreadCacheCodec.page(fresh));
         snapshot.postPage.addAll(pages);
         snapshot.postPage[key] = posts;
+        revivePosts(snapshot.postPage, key, fresh.posts.map((p) => p.id));
         snapshot.userListSet = {...?old?.userListSet, ...fresh.userListSet};
         snapshot.videoInfo ??= old?.videoInfo;
         final bounds = j.putIfAbsent('bounds', () => <String, dynamic>{})

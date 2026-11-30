@@ -252,4 +252,57 @@ void main() {
     ]);
     expect((await cache.read('a', '123'))!.postPage.length, 8);
   });
+
+  test('pid 定位进入中间页并带入后续页楼层时，补全本页不误标已删除', () async {
+    await cache.savePage(
+      'a',
+      page(pn: 2, ids: ['5', '6', '7', '8']),
+      completePage: false,
+    );
+    await cache.savePage(
+      'a',
+      page(pn: 2, ids: ['4', '5', '6']),
+      completePage: true,
+    );
+    final loaded = (await cache.read('a', '123'))!;
+    expect(loaded.postPage[2]!.map((p) => p.id), ['4', '5', '6', '7', '8']);
+    for (final p in loaded.postPage[2]!) {
+      expect(p.isDeleted, isFalse);
+    }
+  });
+
+  test('先刷新后页再向前加载前页，跨页前移楼层不误标删除且可清除历史误标', () async {
+    await cache.savePage('a', page(ids: ['1', '2']));
+    await cache.savePage('a', page(pn: 2, ids: ['3', '4']));
+    // 1 楼被删后先刷新第 2 页：3 已前移到第 1 页但尚未刷新第 1 页，不得误标删除。
+    await cache.savePage('a', page(pn: 2, ids: ['4', '5']));
+    var loaded = (await cache.read('a', '123'))!;
+    expect(
+        loaded.postPage[2]!.firstWhere((p) => p.id == '3').isDeleted, isFalse);
+
+    // 若旧缓存其它页曾把某楼层误标为已删除，后续页再次返回该楼层时自动恢复正常。
+    final poisoned = page(pn: 2, ids: ['3', '4']);
+    poisoned.posts.first.isDeleted = true;
+    ThreadCache.revivePosts(
+      {1: [post('2'), post('3')], 2: poisoned.posts},
+      1,
+      ['2', '3'],
+    );
+    expect(poisoned.posts.first.isDeleted, isFalse);
+
+    await cache.savePage('a', page(ids: ['2', '3']));
+    loaded = (await cache.read('a', '123'))!;
+    expect(
+        loaded.postPage[1]!.firstWhere((p) => p.id == '1').isDeleted, isTrue);
+    expect(
+        loaded.postPage[1]!.firstWhere((p) => p.id == '3').isDeleted, isFalse);
+  });
+
+  test('read 指定 targetPid 时优先定位到包含该楼层的缓存页', () async {
+    await cache.savePage('a', page(pn: 1, ids: ['1', '2']));
+    await cache.savePage('a', page(pn: 3, ids: ['7', '8']));
+    final loaded = (await cache.read('a', '123', targetPid: '8'))!;
+    expect(loaded.page.currentPage, 3);
+    expect(loaded.posts.map((p) => p.id), ['7', '8']);
+  });
 }

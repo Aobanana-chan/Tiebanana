@@ -70,8 +70,11 @@ class _ThreadPageState extends State<ThreadPageRoute> {
     ForumVisitStore.recordVisit(forumName, avatar: page.avatar);
   }
 
+  bool get _hasTargetPid => widget.pid != null && widget.pid!.isNotEmpty;
+
   Future<void> _load() async {
-    final cached = await Global.threadCache.read(_uid, widget.kz);
+    final cached = await Global.threadCache
+        .read(_uid, widget.kz, targetPid: widget.pid);
     if (!mounted) return;
     if (cached != null) {
       _recordForumVisit(cached);
@@ -88,15 +91,16 @@ class _ThreadPageState extends State<ThreadPageRoute> {
       if (!mounted || _uid != (AccountStore.currentUid ?? '')) return;
       await Global.threadCache.savePage(_uid, data,
           stored: data.isStored && (Global.setting.markedCache ?? true),
-          completePage: widget.pid == null);
+          completePage: !_hasTargetPid);
       if (!mounted) return;
       Global.daoapi.storeViewHistory(data.tid, data.title, data.forumName);
       _recordForumVisit(data);
       if (_mainKey.currentState != null) {
         _mainKey.currentState!
-            .applyFreshPage(data, completePage: widget.pid == null);
+            .applyFreshPage(data, completePage: !_hasTargetPid);
       } else {
-        final merged = await Global.threadCache.read(_uid, widget.kz);
+        final merged = await Global.threadCache
+            .read(_uid, widget.kz, targetPid: widget.pid);
         if (!mounted) return;
         setState(() => _page = merged ?? data);
       }
@@ -356,7 +360,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
 
   static const Duration _bottomRefreshThrottle = Duration(milliseconds: 1500);
   // pid 响应可能只包含目标楼层之后的内容，先补全所在页再向前翻。
-  bool _needsFullLocatedPage = false;
+  int? _incompleteLocatedPn;
   final Map<String, GlobalKey> _floorKeys = <String, GlobalKey>{};
   bool _initialFloorJumpStarted = false;
 
@@ -381,13 +385,24 @@ class ThreadPageMainState extends State<ThreadPageMain>
     session.addListener(_sessionChanged);
 
     final int pn = math.max(1, widget.pn ?? 1);
-    _needsFullLocatedPage = widget.pid != null;
-    pid = widget.pid ?? '';
+    final bool hasTargetPid = widget.pid != null && widget.pid!.isNotEmpty;
+    _incompleteLocatedPn = hasTargetPid ? pn : null;
+    pid = hasTargetPid ? widget.pid! : '';
     info = widget.page
-      ..initPid = widget.pid
+      ..initPid = hasTargetPid ? widget.pid : null
       ..topPn = pn
       ..bottomPn = pn;
     info.postPage.putIfAbsent(pn, () => widget.initPost);
+    int contigStart = pn;
+    while (info.postPage.containsKey(contigStart - 1)) {
+      contigStart -= 1;
+    }
+    int contigEnd = pn;
+    while (info.postPage.containsKey(contigEnd + 1)) {
+      contigEnd += 1;
+    }
+    info.postPage.removeWhere(
+        (int k, _) => k > 0 && (k < contigStart || k > contigEnd));
     final normal = info.postPage.keys.where((k) => k > 0).toList()..sort();
     final owner = info.postPage.keys.where((k) => k < 0).map((k) => -k).toList()
       ..sort();
@@ -397,10 +412,13 @@ class ThreadPageMainState extends State<ThreadPageMain>
     _lzBottomPn = owner.isEmpty ? 1 : owner.last;
     info.topPn = _normalTopPn;
     info.bottomPn = _normalBottomPn;
-    _normalHasMore = widget.page.postPage.length > 1
+    _normalHasMore = normal.length > 1 && contigEnd != pn
         ? widget.page.hasMore
         : widget.page.page.hasMore;
-    _normalHasPrev = widget.page.hasPrev || _normalTopPn > 1;
+    _normalHasPrev = (contigStart == pn
+            ? widget.page.page.hasPrev
+            : widget.page.hasPrev) ||
+        _normalTopPn > 1;
     _normalTotalPage =
         _mergeTotalPage(null, widget.page.page, pn, _normalBottomPn);
     _visiblePage = pn;
@@ -507,7 +525,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
 
   void _scheduleInitialFloorJump() {
     final target = widget.pid;
-    if (target == null || _initialFloorJumpStarted) return;
+    if (target == null || target.isEmpty || _initialFloorJumpStarted) return;
     if (!_sortedFloors().any((floor) => floor.id == target)) return;
     _initialFloorJumpStarted = true;
     WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToFloor(target));
@@ -550,9 +568,34 @@ class ThreadPageMainState extends State<ThreadPageMain>
       {bool onlyLz = false, bool completePage = false}) {
     final pn = page.page.currentPage;
     final key = onlyLz ? -pn : pn;
-    info.postPage[key] = ThreadCache.mergePosts(
-        info.postPage[key] ?? [], page.posts,
-        markMissingDeleted: completePage, aliveIds: _aliveFloorIds(key));
+    final bool hasNormal = info.postPage.keys.any((int k) => k > 0);
+    final bool nonContiguous = !onlyLz &&
+        hasNormal &&
+        (pn < _normalTopPn - 1 || pn > _normalBottomPn + 1);
+    if (nonContiguous) {
+      info.postPage.removeWhere((int k, _) => k > 0);
+      info.postPage[key] = ThreadCache.mergePosts(
+        <TiebaThreadPagePost>[],
+        page.posts,
+        markMissingDeleted: completePage,
+        hasPrev: page.page.hasPrev,
+        hasMore: page.page.hasMore,
+      );
+      final Set<String> activeIds = <String>{
+        for (final List<TiebaThreadPagePost> list in info.postPage.values)
+          for (final TiebaThreadPagePost p in list) p.id,
+      };
+      _floorKeys.removeWhere((String id, _) => !activeIds.contains(id));
+    } else {
+      info.postPage[key] = ThreadCache.mergePosts(
+          info.postPage[key] ?? [], page.posts,
+          markMissingDeleted: completePage,
+          aliveIds: _aliveFloorIds(key),
+          hasPrev: page.page.hasPrev,
+          hasMore: page.page.hasMore);
+      ThreadCache.revivePosts(
+          info.postPage, key, page.posts.map((TiebaThreadPagePost p) => p.id));
+    }
     info.userListSet.addAll(page.userListSet);
     info.title = page.title;
     info.thread = page.thread;
@@ -572,12 +615,27 @@ class ThreadPageMainState extends State<ThreadPageMain>
       _lzTotalPage =
           _mergeTotalPage(_lzTotalPage, page.page, pn, _lzBottomPn);
     } else {
-      if (pn >= _normalBottomPn) _normalHasMore = page.page.hasMore;
-      if (pn <= _normalTopPn) _normalHasPrev = page.page.hasPrev;
-      _normalTopPn = math.min(_normalTopPn, pn);
-      _normalBottomPn = math.max(_normalBottomPn, pn);
-      _normalTotalPage =
-          _mergeTotalPage(_normalTotalPage, page.page, pn, _normalBottomPn);
+      if (nonContiguous) {
+        _normalTopPn = pn;
+        _normalBottomPn = pn;
+        _normalHasMore = page.page.hasMore;
+        _normalHasPrev = page.page.hasPrev;
+        _normalTotalPage =
+            _mergeTotalPage(null, page.page, pn, _normalBottomPn);
+        _visiblePage = pn;
+      } else {
+        if (pn >= _normalBottomPn) _normalHasMore = page.page.hasMore;
+        if (pn <= _normalTopPn) _normalHasPrev = page.page.hasPrev;
+        _normalTopPn = math.min(_normalTopPn, pn);
+        _normalBottomPn = math.max(_normalBottomPn, pn);
+        _normalTotalPage =
+            _mergeTotalPage(_normalTotalPage, page.page, pn, _normalBottomPn);
+      }
+      if (!completePage) {
+        _incompleteLocatedPn = pn;
+      } else if (_incompleteLocatedPn == pn) {
+        _incompleteLocatedPn = null;
+      }
     }
     info.topPn = lz ? _lzTopPn : _normalTopPn;
     info.bottomPn = lz ? _lzBottomPn : _normalBottomPn;
@@ -840,7 +898,12 @@ class ThreadPageMainState extends State<ThreadPageMain>
     final int key = pn * (lz ? -1 : 1);
     info.postPage[key] = ThreadCache.mergePosts(
         info.postPage[key] ?? [], page.posts,
-        markMissingDeleted: true, aliveIds: _aliveFloorIds(key));
+        markMissingDeleted: true,
+        aliveIds: _aliveFloorIds(key),
+        hasPrev: page.page.hasPrev,
+        hasMore: page.page.hasMore);
+    ThreadCache.revivePosts(
+        info.postPage, key, page.posts.map((TiebaThreadPagePost p) => p.id));
     info.userListSet.addAll(page.userListSet);
     if (lz) {
       if (pn >= _lzBottomPn) {
@@ -926,18 +989,24 @@ class ThreadPageMainState extends State<ThreadPageMain>
 
   ///当前模式（全部 / 只看楼主）的楼层。
   List<TiebaThreadPagePost> get _currentPosts {
-    final Set<String> seen = <String>{};
     final first = info.postList.where((p) => p.floor == '1').firstOrNull;
     final owner = first?.uid;
-    return (lz
-            ? ThreadCache.mergePosts(
-                info.postList
-                    .where((p) => owner != null && p.uid == owner)
-                    .toList(),
-                info.lzPostList)
-            : info.postList)
-        .where((TiebaThreadPagePost post) => seen.add(post.id))
-        .toList();
+    final List<TiebaThreadPagePost> raw = lz
+        ? ThreadCache.mergePosts(
+            info.postList
+                .where((p) => owner != null && p.uid == owner)
+                .toList(),
+            info.lzPostList)
+        : info.postList;
+    final Map<String, TiebaThreadPagePost> deduped =
+        <String, TiebaThreadPagePost>{};
+    for (final TiebaThreadPagePost post in raw) {
+      final TiebaThreadPagePost? existing = deduped[post.id];
+      if (existing == null || (existing.isDeleted && !post.isDeleted)) {
+        deduped[post.id] = post;
+      }
+    }
+    return deduped.values.toList();
   }
 
   ///首楼。深页或定位楼层进入时可能不在当前响应里，此时返回 null。
@@ -976,7 +1045,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
     }
   }
 
-  bool get _hasPrevious => info.hasPrev || (!lz && _needsFullLocatedPage);
+  bool get _hasPrevious => info.hasPrev || (!lz && _incompleteLocatedPn != null);
 
   /// 参与主楼投票；成功后刷新第一页的帖元数据以拿到最新票数与已投状态。
   Future<void> _voteThreadPoll(Set<int> optionIds) async {
@@ -1052,7 +1121,12 @@ class ThreadPageMainState extends State<ThreadPageMain>
       final key = pn * (lz ? -1 : 1);
       info.postPage[key] = ThreadCache.mergePosts(
           info.postPage[key] ?? [], page.posts,
-          markMissingDeleted: true, aliveIds: _aliveFloorIds(key));
+          markMissingDeleted: true,
+          aliveIds: _aliveFloorIds(key),
+          hasPrev: page.page.hasPrev,
+          hasMore: page.page.hasMore);
+      ThreadCache.revivePosts(
+          info.postPage, key, page.posts.map((TiebaThreadPagePost p) => p.id));
       if (lz) {
         if (pn >= _lzBottomPn) {
           _lzHasMore = page.page.hasMore;
@@ -1071,7 +1145,9 @@ class ThreadPageMainState extends State<ThreadPageMain>
         if (pn <= _normalTopPn) {
           _normalHasPrev = page.page.hasPrev;
         }
-        if (refresh || previous) _needsFullLocatedPage = false;
+        if (refresh || pn == _incompleteLocatedPn) {
+          _incompleteLocatedPn = null;
+        }
         _normalTopPn = math.min(_normalTopPn, pn);
         _normalBottomPn = math.max(_normalBottomPn, pn);
         _normalTotalPage =
@@ -1129,8 +1205,10 @@ class ThreadPageMainState extends State<ThreadPageMain>
 
   //上一页
   void prevPage() {
-    _fetchPage((info.topPn ?? 1) - (!lz && _needsFullLocatedPage ? 0 : 1),
-        previous: true);
+    final int targetPn = !lz && _incompleteLocatedPn != null
+        ? _incompleteLocatedPn!
+        : (info.topPn ?? 1) - 1;
+    _fetchPage(targetPn, previous: true);
   }
 
   ///只看楼主。两种模式各自缓存页数据，来回切换时复用。
@@ -1220,6 +1298,8 @@ class ThreadPageMainState extends State<ThreadPageMain>
         <TiebaThreadPagePost>[],
         page.posts,
         markMissingDeleted: true,
+        hasPrev: page.page.hasPrev,
+        hasMore: page.page.hasMore,
       );
       info.userListSet.addAll(page.userListSet);
       info.page = page.page;
@@ -1239,7 +1319,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
         _normalBottomPn = actualPn;
         _normalHasMore = page.page.hasMore;
         _normalHasPrev = page.page.hasPrev;
-        _needsFullLocatedPage = false;
+        _incompleteLocatedPn = null;
         _normalTotalPage = _mergeTotalPage(
             _normalTotalPage, page.page, actualPn, _normalBottomPn);
       }

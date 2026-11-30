@@ -9,6 +9,7 @@ import 'package:tieba_contract/testing.dart';
 import 'package:tiebanana/app/navigation/app_page_route.dart';
 import 'package:tiebanana/core/config/default_config.dart';
 import 'package:tiebanana/app/global.dart';
+import 'package:tiebanana/features/history/data/dao_api.dart';
 import 'package:tiebanana/features/thread/state/reply_events.dart';
 import 'package:tiebanana/features/thread/data/thread_cache.dart';
 import 'package:tiebanana/features/settings/state/app_settings.dart';
@@ -61,9 +62,15 @@ TiebaThreadPage _page(int pn, {bool more = false, int? start, int? end}) =>
       avatar: '',
     );
 
+class _Dao extends DAOAPI {
+  @override
+  void storeViewHistory(String tid, String title, String forumName) {}
+}
+
 class _Api extends DemoTiebaApi {
   _Api() : super(latency: Duration.zero);
   final List<int> calls = [];
+  final List<String?> pidCalls = [];
   final List<bool> modes = [];
   Completer<TiebaThreadPage>? pending;
   final storeUpdates = <(String, String)>[];
@@ -77,6 +84,7 @@ class _Api extends DemoTiebaApi {
   Future<TiebaThreadPage> getThreadPage(String kz,
       {String? pid, int pn = 1, int rn = 30, bool onlyLz = false}) {
     calls.add(pn);
+    pidCalls.add(pid);
     modes.add(onlyLz);
     pending = Completer<TiebaThreadPage>();
     return pending!.future;
@@ -140,6 +148,7 @@ Future<void> _pullUpAtBottom(WidgetTester tester) async {
 
 void main() {
   late _Api api;
+  late DAOAPI oldDao;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     Global.profile = await SharedPreferences.getInstance();
@@ -147,8 +156,13 @@ void main() {
     Global.threadCache = ThreadCache();
     api = _Api();
     Global.tiebaAPI = api;
+    oldDao = Global.daoapi;
+    Global.daoapi = _Dao();
   });
-  tearDown(() => Global.tiebaAPI = DemoTiebaApi());
+  tearDown(() {
+    Global.daoapi = oldDao;
+    Global.tiebaAPI = DemoTiebaApi();
+  });
 
   final iOS = TargetPlatformVariant({TargetPlatform.iOS});
 
@@ -649,6 +663,93 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(key.currentState!.info.postList.map((p) => p.id), contains('21'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从 pid 进入中间页并向上加载前页，跨页顺延楼层不误标已删除', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(ChangeNotifierProvider(
+      create: (_) => APPSettingProvider(),
+      child: MaterialApp(
+        theme: TiebananaTheme.light(seedOf('blue'), 16),
+        home: const ThreadPageRoute(kz: '123', pid: '9'),
+      ),
+    ));
+    await tester.pump();
+    expect(api.pidCalls, ['9']);
+
+    // 真实接口带 pid 会从目标楼层起返回一页数量，跨越到下一页（9..11 为第 2 页，12..14 属于第 3 页）。
+    api.pending!.complete(_page(2, more: true, start: 9, end: 14));
+    await tester.pumpAndSettle();
+
+    final state =
+        tester.state<ThreadPageMainState>(find.byType(ThreadPageMain));
+    // 向上滑动加载前面的楼层：先补全第 2 页（7..11），再加载第 1 页（1..6）。
+    state.prevPage();
+    expect(api.calls, [1, 2]);
+    api.pending!.complete(_page(2, more: true, start: 7, end: 11));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('已删除'), findsNothing);
+    expect(state.info.postList.where((p) => p.isDeleted), isEmpty);
+
+    state.prevPage();
+    expect(api.calls, [1, 2, 1]);
+    api.pending!.complete(_page(1, more: true, start: 1, end: 6));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('已删除'), findsNothing);
+    expect(state.info.postList.map((p) => p.id),
+        [for (int i = 1; i <= 14; i++) '$i']);
+    expect(state.info.postList.where((p) => p.isDeleted), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已有旧页缓存时从 pid 进入中间页，切换连续窗口后可正常向上加载前页', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final stateKey = GlobalKey<ThreadPageMainState>();
+    // 模拟挂载旧的第 1 页缓存后，收到 pid 定位到第 3 页的后台刷新。
+    await tester.pumpWidget(ChangeNotifierProvider(
+      create: (_) => APPSettingProvider(),
+      child: MaterialApp(
+        theme: TiebananaTheme.light(seedOf('blue'), 16),
+        home: Scaffold(
+          body: ThreadPageMain(
+            key: stateKey,
+            kz: '123',
+            page: _page(1, more: true, start: 1, end: 5),
+            pid: '15',
+            pn: 1,
+            initPost: [for (int i = 1; i <= 5; i++) _post(i)],
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    stateKey.currentState!
+        .applyFreshPage(_page(3, more: true, start: 15, end: 18));
+    await tester.pumpAndSettle();
+    expect(stateKey.currentState!.info.topPn, 3);
+    expect(stateKey.currentState!.info.hasPrev, isTrue);
+
+    stateKey.currentState!.prevPage();
+    expect(api.calls, [3]);
+    api.pending!.complete(_page(3, more: true, start: 12, end: 16));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('已删除'), findsNothing);
+    stateKey.currentState!.prevPage();
+    expect(api.calls, [3, 2]);
+    api.pending!.complete(_page(2, more: true, start: 7, end: 11));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('已删除'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }
