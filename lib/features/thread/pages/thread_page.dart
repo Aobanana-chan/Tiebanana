@@ -1977,8 +1977,15 @@ class ThreadPageMainState extends State<ThreadPageMain>
                               ),
 
                             //其他楼
+                            // 楼层内 InkWell 在悬停 / 点击涟漪期间会请求 KeepAlive；
+                            // 前插更早楼层后被移出视口的旧楼层若留在 _keepAliveBucket，
+                            // 其内嵌 SelectionArea/ExtendedText 会在未重新布局时触发
+                            // !debugNeedsLayout 断言，因此关闭自动保活。
                             SliverList(
-                              delegate: SliverChildListDelegate(buildFloor()),
+                              delegate: SliverChildListDelegate(
+                                buildFloor(),
+                                addAutomaticKeepAlives: false,
+                              ),
                             ),
                             if (_nextFailed && !session.paused)
                               SliverToBoxAdapter(
@@ -2226,7 +2233,13 @@ class ThreadPageMainState extends State<ThreadPageMain>
                     ),
                   if (_hasPrevious || (_loading && _loadingPrevious))
                     SliverToBoxAdapter(child: _previousPageEntry(tokens)),
-                  SliverList(delegate: SliverChildListDelegate(floors)),
+                  // 与竖屏列表一致，避免 InkWell 悬停保活导致未布局段落触发选择区域断言。
+                  SliverList(
+                    delegate: SliverChildListDelegate(
+                      floors,
+                      addAutomaticKeepAlives: false,
+                    ),
+                  ),
                   if (_nextFailed && !session.paused)
                     SliverToBoxAdapter(
                       child: Center(

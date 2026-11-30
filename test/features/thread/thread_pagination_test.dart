@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -750,6 +751,56 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('已删除'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('悬停保活楼层包含多个富文本片段时，查看更早楼层不触发 !debugNeedsLayout 异常',
+      (tester) async {
+    TiebaThreadPagePost richPost(int floor) => TiebaThreadPagePost(
+          id: '$floor',
+          title: '',
+          floor: '$floor',
+          lbsInfo: '',
+          subPostList: [],
+          subPostNumber: '0',
+          agreeNum: '10',
+          content: [
+            TiebaTextContent(text: '楼层内容 $floor '),
+            TiebaLinkContent(text: '查看链接', link: 'https://example.com/$floor'),
+          ],
+          createTime: '1700000000',
+          isFirstFloor: floor == 1,
+          isInnerFloor: false,
+          portrait: '',
+          uid: '7',
+          nameShow: '测试用户',
+          username: 'test',
+        );
+
+    final page2 = _page(2, more: true, start: 21, end: 25);
+    page2.posts
+      ..clear()
+      ..addAll([for (int i = 21; i <= 25; i++) richPost(i)]);
+    final key = await _mount(tester, page2);
+    await tester.pumpAndSettle();
+
+    // 桌面鼠标悬停在首个楼层卡片上，触发 InkWell 的 AutomaticKeepAliveClientMixin 保活。
+    final firstFloor = find.byWidgetPredicate(
+        (w) => w is ThreadFloorComment && w.postMain.id == '21');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(firstFloor));
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+
+    key.currentState!.prevPage();
+    expect(api.calls, [1]);
+    final page1 = _page(1, more: true, start: 1, end: 20);
+    page1.posts
+      ..clear()
+      ..addAll([for (int i = 1; i <= 20; i++) richPost(i)]);
+    api.pending!.complete(page1);
+    await tester.pump();
+    await tester.pump();
     expect(tester.takeException(), isNull);
   });
 }
