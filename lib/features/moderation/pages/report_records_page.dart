@@ -16,6 +16,7 @@ import 'package:tiebanana/shared/widgets/avatar_image.dart';
 import 'package:tiebanana/shared/widgets/broadcast_image_lightbox.dart';
 import 'package:tiebanana/shared/widgets/desktop_panel.dart';
 import 'package:tiebanana/shared/widgets/desktop_shell.dart';
+import 'package:tiebanana/shared/widgets/keep_alive_wrapper.dart';
 import 'package:tiebanana/shared/widgets/skeleton.dart';
 import 'package:tiebanana/shared/widgets/state_view.dart';
 import 'package:tiebanana/shared/widgets/tiebanana_refresh_indicator.dart';
@@ -25,7 +26,7 @@ import 'package:tiebanana/shared/widgets/tiebanana_tab_indicator.dart';
 ///
 /// 宽屏（`>= 900dp`）采用「左列表 + 右进度详情」Master-Detail 同屏对照；
 /// 半屏（`720–899dp`）采用单栏满宽列表 ↔ 详情切换；
-/// 窄屏（`< 720dp`）保持移动端 `Scaffold + TabBar`，点击条目压栈推入 [ReportProgressPage]。
+/// 窄屏（`< 720dp`）保持移动端 `Scaffold + TabBar + TabBarView`（支持左右滑动切换页签），点击条目压栈推入 [ReportProgressPage]。
 class ReportRecordsPage extends StatefulWidget {
   const ReportRecordsPage({
     super.key,
@@ -45,9 +46,16 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
   late final TabController _mobileTabController =
       TabController(length: 2, vsync: this);
   final ScrollController _desktopListScroll = ScrollController();
-  final ScrollController _mobileListScroll = ScrollController();
-  final TiebananaRefreshController _mobileRefresh =
-      TiebananaRefreshController();
+  final Map<TiebaReportRecordTab, ScrollController> _mobileListScrolls =
+      <TiebaReportRecordTab, ScrollController>{
+    TiebaReportRecordTab.accepted: ScrollController(),
+    TiebaReportRecordTab.processing: ScrollController(),
+  };
+  final Map<TiebaReportRecordTab, TiebananaRefreshController> _mobileRefreshes =
+      <TiebaReportRecordTab, TiebananaRefreshController>{
+    TiebaReportRecordTab.accepted: TiebananaRefreshController(),
+    TiebaReportRecordTab.processing: TiebananaRefreshController(),
+  };
 
   /// `720–899dp` 半屏模式下是否正处于单栏详情视图。
   bool _mediumDetailOpen = false;
@@ -57,7 +65,12 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
     super.initState();
     _mobileTabController.addListener(_onMobileTabChanged);
     _desktopListScroll.addListener(() => _onScrollNearBottom(_desktopListScroll));
-    _mobileListScroll.addListener(() => _onScrollNearBottom(_mobileListScroll));
+    for (final MapEntry<TiebaReportRecordTab, ScrollController> entry
+        in _mobileListScrolls.entries) {
+      entry.value.addListener(
+        () => _onScrollNearBottom(entry.value, tab: entry.key),
+      );
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final bool autoSelect =
@@ -71,7 +84,9 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
     _mobileTabController.removeListener(_onMobileTabChanged);
     _mobileTabController.dispose();
     _desktopListScroll.dispose();
-    _mobileListScroll.dispose();
+    for (final ScrollController scroll in _mobileListScrolls.values) {
+      scroll.dispose();
+    }
     _controller.removeListener(_onControllerChanged);
     _controller.dispose();
     super.dispose();
@@ -83,7 +98,7 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
         _controller.activeTab == TiebaReportRecordTab.accepted ? 0 : 1;
     if (!_mobileTabController.indexIsChanging &&
         _mobileTabController.index != targetIndex) {
-      _mobileTabController.index = targetIndex;
+      _mobileTabController.animateTo(targetIndex);
     }
     setState(() {});
   }
@@ -97,10 +112,13 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
     }
   }
 
-  void _onScrollNearBottom(ScrollController scroll) {
+  void _onScrollNearBottom(
+    ScrollController scroll, {
+    TiebaReportRecordTab? tab,
+  }) {
     if (!scroll.hasClients) return;
     if (scroll.position.extentAfter < 220) {
-      unawaited(_controller.loadMore());
+      unawaited(_controller.loadMore(tab: tab));
     }
   }
 
@@ -108,6 +126,16 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
     final bool twoCol =
         MediaQuery.sizeOf(context).width >= AppBreakpoints.mediumMax;
     await _controller.refreshCurrent(selectFirstOnDesktop: twoCol);
+  }
+
+  Future<void> _refreshTab(TiebaReportRecordTab tab) async {
+    final bool twoCol =
+        MediaQuery.sizeOf(context).width >= AppBreakpoints.mediumMax;
+    await _controller.loadInitial(
+      tab: tab,
+      refresh: true,
+      selectFirstOnDesktop: twoCol,
+    );
   }
 
   void _handleRecordTap(TiebaReportRecord item, {required double width}) {
@@ -464,6 +492,7 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
             context,
             tokens,
             active,
+            tab: _controller.activeTab,
             windowWidth: windowWidth,
             highlightSelection: twoCol,
           ),
@@ -482,7 +511,7 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
         Text(
           active.loaded
               ? '已加载 ${active.items.length} / 共 ${active.total} 条'
-              : (active.loading ? '正在加载…' : '等待加载'),
+              : (active.error != null ? '加载失败' : '正在加载…'),
           style: Theme.of(context).textTheme.labelSmall?.copyWith(
             fontSize: 11.5,
             color: tokens.textTertiary,
@@ -511,10 +540,13 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
     BuildContext context,
     TiebananaTokens tokens,
     ReportRecordTabState active, {
+    required TiebaReportRecordTab tab,
     required double windowWidth,
     required bool highlightSelection,
   }) {
-    if (active.loading && active.items.isEmpty) {
+    if ((active.loading || !active.loaded) &&
+        active.error == null &&
+        active.items.isEmpty) {
       return Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -538,28 +570,31 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
         primaryLabel: '重试',
         primaryIcon: Icons.refresh_rounded,
         onPrimary: () => unawaited(_controller.loadInitial(
-          tab: _controller.activeTab,
+          tab: tab,
           selectFirstOnDesktop: highlightSelection,
         )),
       );
     }
 
     if (active.loaded && active.items.isEmpty) {
-      final TiebaReportRecordTab other =
-          _controller.activeTab == TiebaReportRecordTab.accepted
-              ? TiebaReportRecordTab.processing
-              : TiebaReportRecordTab.accepted;
+      final TiebaReportRecordTab other = tab == TiebaReportRecordTab.accepted
+          ? TiebaReportRecordTab.processing
+          : TiebaReportRecordTab.accepted;
       return StateView(
         icon: Icons.flag_outlined,
-        title: '暂无${_controller.activeTab.label}的举报记录',
-        body: '当前账号在「${_controller.activeTab.label}」页签下没有历史举报记录。',
+        title: '暂无${tab.label}的举报记录',
+        body: '当前账号在「${tab.label}」页签下没有历史举报记录。',
         primaryLabel: '查看「${other.label}」',
         onPrimary: () => unawaited(_controller.switchTab(
           other,
           autoSelectFirst: highlightSelection,
         )),
         secondaryLabel: '刷新',
-        onSecondary: _refresh,
+        onSecondary: () => unawaited(_controller.loadInitial(
+          tab: tab,
+          refresh: true,
+          selectFirstOnDesktop: highlightSelection,
+        )),
       );
     }
 
@@ -571,14 +606,14 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
           if (i > 0) Divider(height: 1, color: tokens.line),
           _ReportRecordTile(
             record: active.items[i],
-            tab: _controller.activeTab,
+            tab: tab,
             selected: highlightSelection &&
                 active.items[i].complaintId == _controller.selectedId,
             desktop: windowWidth >= AppBreakpoints.compactMax,
             onTap: () => _handleRecordTap(active.items[i], width: windowWidth),
           ),
         ],
-        _buildPaginationFooter(context, tokens, active),
+        _buildPaginationFooter(context, tokens, active, tab: tab),
       ],
     );
   }
@@ -586,8 +621,9 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
   Widget _buildPaginationFooter(
     BuildContext context,
     TiebananaTokens tokens,
-    ReportRecordTabState active,
-  ) {
+    ReportRecordTabState active, {
+    required TiebaReportRecordTab tab,
+  }) {
     if (active.items.isEmpty) return const SizedBox.shrink();
 
     return Container(
@@ -618,7 +654,7 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
                   ),
                   const SizedBox(width: 8),
                   TextButton(
-                    onPressed: () => unawaited(_controller.loadMore()),
+                    onPressed: () => unawaited(_controller.loadMore(tab: tab)),
                     child: const Text('重试'),
                   ),
                 ],
@@ -635,7 +671,8 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
               : active.hasMore
                   ? Center(
                       child: OutlinedButton(
-                        onPressed: () => unawaited(_controller.loadMore()),
+                        onPressed: () =>
+                            unawaited(_controller.loadMore(tab: tab)),
                         style: OutlinedButton.styleFrom(
                           foregroundColor: tokens.primary,
                           side: BorderSide(color: tokens.line),
@@ -665,7 +702,6 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
 
   Widget _buildMobile(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
-    final ReportRecordTabState active = _controller.currentTabState;
 
     return Scaffold(
       backgroundColor: tokens.bg,
@@ -679,7 +715,6 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
                 controller: _mobileTabController,
                 dividerColor: Colors.transparent,
                 indicatorSize: TabBarIndicatorSize.label,
-                indicatorAnimation: TabIndicatorAnimation.linear,
                 splashFactory: NoSplash.splashFactory,
                 overlayColor:
                     const WidgetStatePropertyAll<Color>(Colors.transparent),
@@ -709,64 +744,96 @@ class _ReportRecordsPageState extends State<ReportRecordsPage>
                 body: '当前后端未实现举报记录查询能力。',
               ),
             )
-          : (active.loaded && !active.sessionConfirmed)
-              ? Center(
-                  child: StateView(
-                    icon: Icons.lock_outline_rounded,
-                    title: '登录会话未确认，暂无法读取举报记录',
-                    body:
-                        '接口未确认当前账号会话（user_id = 0），可能尚未登录或网页 Cookie 已失效，请重新验证或登录后查看。',
-                    primaryLabel: '重新验证会话',
-                    primaryIcon: Icons.refresh_rounded,
-                    onPrimary: _refresh,
-                    secondaryLabel: '去登录',
-                    onSecondary: _openLogin,
-                  ),
-                )
-              : TiebananaRefreshIndicator(
-                  controller: _mobileRefresh,
-                  onRefresh: _refresh,
-                  child: ListView(
-                    controller: _mobileListScroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.all(TiebananaMetrics.pageGutter),
-                    children: <Widget>[
-                      Container(
-                        decoration: BoxDecoration(
-                          color: tokens.surface,
-                          borderRadius: TiebananaMetrics.brLg,
-                          boxShadow: tokens.cardShadow,
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              child: _buildListSummaryRow(
-                                context,
-                                tokens,
-                                active,
-                              ),
-                            ),
-                            Divider(height: 1, color: tokens.line),
-                            _buildListContent(
-                              context,
-                              tokens,
-                              active,
-                              windowWidth: MediaQuery.sizeOf(context).width,
-                              highlightSelection: false,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+          : TabBarView(
+              controller: _mobileTabController,
+              children: <Widget>[
+                _buildMobileTabPage(
+                  context,
+                  tokens,
+                  TiebaReportRecordTab.accepted,
                 ),
+                _buildMobileTabPage(
+                  context,
+                  tokens,
+                  TiebaReportRecordTab.processing,
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildMobileTabPage(
+    BuildContext context,
+    TiebananaTokens tokens,
+    TiebaReportRecordTab tab,
+  ) {
+    final ReportRecordTabState tabState = _controller.tabState(tab);
+
+    if (tabState.loaded && !tabState.sessionConfirmed) {
+      return KeepAliveWrapper(
+        child: Center(
+          child: StateView(
+            icon: Icons.lock_outline_rounded,
+            title: '登录会话未确认，暂无法读取举报记录',
+            body:
+                '接口未确认当前账号会话（user_id = 0），可能尚未登录或网页 Cookie 已失效，请重新验证或登录后查看。',
+            primaryLabel: '重新验证会话',
+            primaryIcon: Icons.refresh_rounded,
+            onPrimary: () => unawaited(_refreshTab(tab)),
+            secondaryLabel: '去登录',
+            onSecondary: _openLogin,
+          ),
+        ),
+      );
+    }
+
+    return KeepAliveWrapper(
+      child: TiebananaRefreshIndicator(
+        controller: _mobileRefreshes[tab]!,
+        onRefresh: () => _refreshTab(tab),
+        child: ListView(
+          key: PageStorageKey<String>('report-records-${tab.name}'),
+          controller: _mobileListScrolls[tab]!,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(TiebananaMetrics.pageGutter),
+          children: <Widget>[
+            Container(
+              decoration: BoxDecoration(
+                color: tokens.surface,
+                borderRadius: TiebananaMetrics.brLg,
+                boxShadow: tokens.cardShadow,
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: _buildListSummaryRow(
+                      context,
+                      tokens,
+                      tabState,
+                    ),
+                  ),
+                  Divider(height: 1, color: tokens.line),
+                  _buildListContent(
+                    context,
+                    tokens,
+                    tabState,
+                    tab: tab,
+                    windowWidth: MediaQuery.sizeOf(context).width,
+                    highlightSelection: false,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

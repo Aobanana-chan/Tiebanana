@@ -313,7 +313,7 @@ void main() {
     expect(bar.overlayColor?.resolve(<WidgetState>{WidgetState.pressed}),
         Colors.transparent);
     expect(bar.indicatorSize, TabBarIndicatorSize.label);
-    expect(bar.indicatorAnimation, TabIndicatorAnimation.linear);
+    expect(bar.indicatorAnimation, isNull);
     expect(bar.labelStyle?.fontWeight, bar.unselectedLabelStyle?.fontWeight);
     expect(find.descendant(of: find.byType(TabBar), matching: find.text('已受理')),
         findsOneWidget);
@@ -331,6 +331,49 @@ void main() {
     expect(find.text('已加载 2 / 共 2 条'), findsOneWidget);
     expect(
       api.listCalls.where((e) => e.$1 == TiebaReportRecordTab.processing).length,
+      1,
+    );
+  });
+
+  testWidgets('compact 390px supports horizontal swipe between tabs',
+      (WidgetTester tester) async {
+    final _ConfigurableReportApi api = _ConfigurableReportApi();
+    await _pumpPage(tester, api, size: const Size(390, 844));
+
+    expect(find.byType(TabBarView), findsOneWidget);
+    expect(find.text('已加载 20 / 共 23 条'), findsOneWidget);
+    expect(
+      api.listCalls.where((e) => e.$1 == TiebaReportRecordTab.processing).length,
+      0,
+    );
+
+    // 向左滑动切换到「受理中」页签
+    await tester.fling(
+      find.byType(TabBarView),
+      const Offset(-300, 0),
+      1000,
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('已加载 2 / 共 2 条'), findsOneWidget);
+    expect(
+      api.listCalls.where((e) => e.$1 == TiebaReportRecordTab.processing).length,
+      1,
+    );
+
+    // 向右滑动切回「已受理」页签，保留已加载数据且不重复请求
+    await tester.fling(
+      find.byType(TabBarView),
+      const Offset(300, 0),
+      1000,
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('已加载 20 / 共 23 条'), findsOneWidget);
+    expect(
+      api.listCalls.where((e) => e.$1 == TiebaReportRecordTab.accepted).length,
       1,
     );
   });
