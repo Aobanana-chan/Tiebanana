@@ -27,6 +27,7 @@ class AppLog {
     'statusCode',
     'businessCode',
     'errorType',
+    'stateErrorKind',
     'network',
     'state',
     'route',
@@ -81,7 +82,7 @@ class AppLog {
     if (_available) await flush();
   }
 
-  /// 只保留异常类型和 Dart 栈帧。
+  /// 保留异常类型、已知原因分类和脱敏后的 Dart 栈帧。
   void error(String event, Object error, StackTrace? stack,
       {Map<String, Object?> data = const {}}) {
     // 已知传输失败、业务拒绝由原有 UI 处理，不属于未处理异常。
@@ -96,9 +97,24 @@ class AppLog {
         data: {
           ...data,
           'errorType': error.runtimeType.toString(),
+          if (error is StateError) 'stateErrorKind': _stateErrorKind(error),
         },
-        stack: stack);
+        stack: stack ?? (error is Error ? error.stackTrace : null));
   }
+
+  // 只输出固定分类，异常消息可能包含账号、正文或其他用户输入。
+  static String _stateErrorKind(StateError error) => switch (error.message) {
+        'No element' || 'No elements.' || 'No such element' => 'no_element',
+        'Too many elements' => 'too_many_elements',
+        'Future already completed' => 'future_already_completed',
+        'Stream has already been listened to.' => 'stream_already_listened',
+        'Cannot add event after closing' ||
+        'Cannot add new events after calling close' =>
+          'stream_closed',
+        'Cannot add new events while doing an addStream' => 'stream_adding',
+        '日志目录不可用' => 'log_directory_unavailable',
+        _ => 'unclassified',
+      };
 
   void record(String event,
       {String level = 'info',
@@ -125,13 +141,24 @@ class AppLog {
         }
       }
     }
-    final frames = stack
-        ?.toString()
-        .split('\n')
+    final rawStack = stack?.toString().trim();
+    final frames = rawStack
+        ?.split('\n')
         .map((line) => line.trim())
-        .where(_isSafeStackFrame)
+        .map(_safeStackFrame)
+        .whereType<String>()
         .take(40)
         .toList();
+    if (stack != null ||
+        event.startsWith('uncaught.') ||
+        safe.containsKey('stateErrorKind')) {
+      safe['stackStatus'] = switch (rawStack) {
+        null => 'missing',
+        '' => 'empty',
+        _ when frames?.isEmpty == true => 'filtered',
+        _ => 'captured',
+      };
+    }
     final line = jsonEncode({
       'schema': 2,
       'time': DateTime.now().toUtc().toIso8601String(),
@@ -206,14 +233,23 @@ class AppLog {
   }
 
   static final RegExp _packageFramePattern = RegExp(
-    r'^#\d+\s+\S(?:.*\S)?\s+\((?:package:|dart:)[\w./:@+-]+\)$',
+    r'^(#\d+)\s+(.+?)\s+\(((?:package:|dart:)[\w./:@+-]+)\)$',
   );
+  static final RegExp _dartSymbolPattern =
+      RegExp(r'^[\w.$<>=+*%&|^~!\[\]:/-]+(?: [\w.$<>=+*%&|^~!\[\]:/-]+)*$');
   static final RegExp _aotFramePattern = RegExp(
     r'^#\d+\s+abs\s+[0-9a-fA-F]+(?:\s+virt\s+[0-9a-fA-F]+)?(?:\s+[\w.$+<>:-]+)?$',
   );
 
-  static bool _isSafeStackFrame(String line) =>
-      _packageFramePattern.hasMatch(line) || _aotFramePattern.hasMatch(line);
+  static String? _safeStackFrame(String line) {
+    if (line.length > 1024) return null;
+    if (_aotFramePattern.hasMatch(line)) return line;
+    final match = _packageFramePattern.firstMatch(line);
+    if (match == null) return null;
+    if (_dartSymbolPattern.hasMatch(match[2]!)) return line;
+    // 符号格式无法确认时仍保留包内位置，不写入原始符号。
+    return '${match[1]} <symbol omitted> (${match[3]})';
+  }
 
   static Object? _safeStructure(Object? input, [int depth = 0]) {
     if (depth > 12) return '<truncated>';

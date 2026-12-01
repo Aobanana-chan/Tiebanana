@@ -76,6 +76,43 @@ void main() {
     expect(text, contains('<redacted>'));
   });
 
+  test('StateError 分类并在回调未提供栈时使用异常自身的栈', () async {
+    await log.initialize(directory);
+    try {
+      <int>[].first;
+    } on StateError catch (error) {
+      log.error('uncaught.flutter', error, null);
+    }
+    final entry = (await log.inspect()).entries.single;
+    expect(entry.data['stateErrorKind'], 'no_element');
+    expect(entry.data['stackStatus'], 'captured');
+    expect(entry.stack, isNotEmpty);
+  });
+
+  test('区分缺失、空白和被过滤的堆栈，不保留未知异常文本', () async {
+    await log.initialize(directory);
+    final error = StateError('private message with arbitrary user content');
+    log.error('uncaught.flutter', error, null);
+    log.error('uncaught.platform', error, StackTrace.fromString(' \n'));
+    log.error('uncaught.zone', error,
+        StackTrace.fromString('#0 local (file:///C:/Users/private/a.dart:2)'));
+
+    final entries = (await log.inspect()).entries;
+    final statuses = {
+      for (final entry in entries) entry.event: entry.data['stackStatus'],
+    };
+    expect(statuses, {
+      'uncaught.flutter': 'missing',
+      'uncaught.platform': 'empty',
+      'uncaught.zone': 'filtered',
+    });
+    for (final entry in entries) {
+      expect(entry.data['stateErrorKind'], 'unclassified');
+      expect(entry.rawJson, isNot(contains('stack')));
+      expect(jsonEncode(entry.rawJson), isNot(contains('private')));
+    }
+  });
+
   test('文件轮转和总量上限', () async {
     log = AppLog(maxFileBytes: 400, maxTotalBytes: 1000);
     await log.initialize(directory);
@@ -219,15 +256,17 @@ void main() {
         '#0      _Foo.get:bar (package:tiebanana/a.dart:10:5)\r\n'
         '#1      List.[] (dart:core-patch/growable_array.dart:142:5)\r\n'
         '#2      abs 00007ff612345678 virt 0000000000123456 _kDartIsolateSnapshotInstructions+0x1234\r\n'
-        '#3      local (file:///C:/Users/private/main.dart:2:3)\r\n',
+        '#3      local (file:///C:/Users/private/main.dart:2:3)\r\n'
+        '#4      unexpected?private (package:tiebanana/a.dart:20:5)\r\n',
       ),
     );
     final overview = await log.inspect();
     final stack = overview.entries.single.stack;
-    expect(stack.length, 3);
+    expect(stack.length, 4);
     expect(stack[0], contains('_Foo.get:bar'));
     expect(stack[1], contains('List.[]'));
     expect(stack[2], contains('abs 00007ff612345678'));
+    expect(stack[3], '#4 <symbol omitted> (package:tiebanana/a.dart:20:5)');
     expect(stack.join('\n'), isNot(contains('private')));
   });
 }
