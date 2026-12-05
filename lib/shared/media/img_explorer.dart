@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -154,15 +155,78 @@ class _ZoomedImgExplorerState extends State<ZoomedImgExplorer> {
   final _failedOriginals = <int>{};
   final _loaded = <String, int?>{};
   final _gestures = <int, GlobalKey<ExtendedImageGestureState>>{};
+  final _pointerDownPositions = <int, Offset>{};
+  final _pointerLastPositions = <int, Offset>{};
+  final _pointerMaxAbsDy = <int, double>{};
   late int _current;
   late final Object? _heroTag;
   bool _saving = false;
   bool _controlsVisible = true;
   bool _thumbnailsVisible = false;
 
-  bool get _currentImageIsZoomed {
-    final gesture = _gestures[_current]?.currentState;
-    return (gesture?.gestureDetails?.totalScale ?? 1) > 1;
+  void _trackPointerEvent(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _pointerDownPositions[event.pointer] = event.position;
+      _pointerLastPositions[event.pointer] = event.position;
+      _pointerMaxAbsDy[event.pointer] = 0.0;
+    } else if (event is PointerMoveEvent) {
+      _pointerLastPositions[event.pointer] = event.position;
+      final down = _pointerDownPositions[event.pointer];
+      if (down != null) {
+        final absDy = (event.position.dy - down.dy).abs();
+        final prev = _pointerMaxAbsDy[event.pointer] ?? 0.0;
+        if (absDy > prev) _pointerMaxAbsDy[event.pointer] = absDy;
+      }
+    } else if (event is PointerPanZoomStartEvent) {
+      _pointerDownPositions[event.pointer] = Offset.zero;
+      _pointerLastPositions[event.pointer] = Offset.zero;
+      _pointerMaxAbsDy[event.pointer] = 0.0;
+    } else if (event is PointerPanZoomUpdateEvent) {
+      _pointerLastPositions[event.pointer] = event.pan;
+      final absDy = event.pan.dy.abs();
+      final prev = _pointerMaxAbsDy[event.pointer] ?? 0.0;
+      if (absDy > prev) _pointerMaxAbsDy[event.pointer] = absDy;
+    } else if (event is PointerUpEvent ||
+        event is PointerCancelEvent ||
+        event is PointerPanZoomEndEvent) {
+      _pointerDownPositions.remove(event.pointer);
+      _pointerLastPositions.remove(event.pointer);
+      _pointerMaxAbsDy.remove(event.pointer);
+    }
+  }
+
+  bool _shouldAcceptPageDrag(Map<int, VelocityTracker> pointers) {
+    if (pointers.length != 1) return false;
+    final details = _gestures[_current]?.currentState?.gestureDetails;
+    final scale = details?.totalScale ?? 1.0;
+    if (scale <= 1.001) return true;
+    if (widget.imgUrls.length <= 1) return false;
+
+    final pointerId = pointers.keys.first;
+    final down = _pointerDownPositions[pointerId];
+    final last = _pointerLastPositions[pointerId];
+    if (down == null || last == null) return false;
+
+    final delta = last - down;
+    final maxAbsDy = _pointerMaxAbsDy[pointerId] ?? delta.dy.abs();
+    // 放大状态下仅在明确水平滑动且当前方向已无可平移空间时才触发翻页，
+    // 避免上下或斜向拖动浏览大图时误切页。
+    if (delta.dx.abs() <= math.max(delta.dy.abs(), maxAbsDy) * 1.5) {
+      return false;
+    }
+
+    final dest = details?.destinationRect;
+    final layout = details?.layoutRect;
+    if (dest == null || layout == null) return true;
+
+    const edgeEpsilon = 0.5;
+    if (delta.dx < 0) {
+      return dest.right <= layout.right + edgeEpsilon;
+    }
+    if (delta.dx > 0) {
+      return dest.left >= layout.left - edgeEpsilon;
+    }
+    return false;
   }
 
   String? _original(int index) {
@@ -394,48 +458,61 @@ class _ZoomedImgExplorerState extends State<ZoomedImgExplorer> {
                         child: ExtendedImageGesturePageView.builder(
                           controller: _pages,
                           itemCount: widget.imgUrls.length,
-                          // 放大后由图片处理整个拖动，避免斜向平移时误切页。
-                          shouldAccpetHorizontalOrVerticalDrag: (pointers) =>
-                              pointers.length == 1 && !_currentImageIsZoomed,
+                          shouldAccpetHorizontalOrVerticalDrag:
+                              _shouldAcceptPageDrag,
                           onPageChanged: (index) {
                             setState(() => _current = index);
                             _revealThumbnail();
                           },
-                          itemBuilder: (context, index) => HeroMode(
-                            enabled: index == _current,
-                            child: Hero(
-                              tag: _heroTag!,
-                              flightShuttleBuilder: (flightContext, animation,
-                                  direction, fromContext, toContext) {
-                                // 回缩沿用浏览中的图片，切页时画面连续。
-                                final hero = (direction == HeroFlightDirection.pop
-                                    ? fromContext.widget
-                                    : toContext.widget) as Hero;
-                                return hero.child;
-                              },
-                              child: _ExplorerImage(
-                                key: ValueKey(index),
-                                gestureKey: _gestures.putIfAbsent(index,
-                                    () => GlobalKey<ExtendedImageGestureState>()),
-                                url: _source(index),
-                                preview: widget.imgUrls[index],
-                                onTap: () => setState(
-                                    () => _controlsVisible = !_controlsVisible),
-                                isOriginal: _source(index) == _original(index),
-                                onLoaded: (url, bytes) {
-                                  if (!mounted ||
-                                      (_loaded.containsKey(url) &&
-                                          (bytes == null ||
-                                              _loaded[url] == bytes))) {
-                                    return;
-                                  }
-                                  setState(() => _loaded[url] = bytes);
+                          itemBuilder: (context, index) => Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: _trackPointerEvent,
+                            onPointerMove: _trackPointerEvent,
+                            onPointerUp: _trackPointerEvent,
+                            onPointerCancel: _trackPointerEvent,
+                            onPointerPanZoomStart: _trackPointerEvent,
+                            onPointerPanZoomUpdate: _trackPointerEvent,
+                            onPointerPanZoomEnd: _trackPointerEvent,
+                            child: HeroMode(
+                              enabled: index == _current,
+                              child: Hero(
+                                tag: _heroTag!,
+                                flightShuttleBuilder: (flightContext, animation,
+                                    direction, fromContext, toContext) {
+                                  // 回缩沿用浏览中的图片，切页时画面连续。
+                                  final hero =
+                                      (direction == HeroFlightDirection.pop
+                                          ? fromContext.widget
+                                          : toContext.widget) as Hero;
+                                  return hero.child;
                                 },
-                                onOriginalFailed: () {
-                                  if (!mounted) return;
-                                  setState(() => _failedOriginals.add(index));
-                                  _message('原图加载失败，已显示预览图，可重试');
-                                },
+                                child: _ExplorerImage(
+                                  key: ValueKey(index),
+                                  gestureKey: _gestures.putIfAbsent(
+                                      index,
+                                      () => GlobalKey<
+                                          ExtendedImageGestureState>()),
+                                  url: _source(index),
+                                  preview: widget.imgUrls[index],
+                                  onTap: () => setState(() =>
+                                      _controlsVisible = !_controlsVisible),
+                                  isOriginal:
+                                      _source(index) == _original(index),
+                                  onLoaded: (url, bytes) {
+                                    if (!mounted ||
+                                        (_loaded.containsKey(url) &&
+                                            (bytes == null ||
+                                                _loaded[url] == bytes))) {
+                                      return;
+                                    }
+                                    setState(() => _loaded[url] = bytes);
+                                  },
+                                  onOriginalFailed: () {
+                                    if (!mounted) return;
+                                    setState(() => _failedOriginals.add(index));
+                                    _message('原图加载失败，已显示预览图，可重试');
+                                  },
+                                ),
                               ),
                             ),
                           ),
@@ -862,10 +939,10 @@ class _ExplorerImageState extends State<_ExplorerImage>
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, constraints) {
-          _viewportSize = constraints.hasBoundedWidth &&
-                  constraints.hasBoundedHeight
-              ? constraints.biggest
-              : MediaQuery.sizeOf(context);
+          _viewportSize =
+              constraints.hasBoundedWidth && constraints.hasBoundedHeight
+                  ? constraints.biggest
+                  : MediaQuery.sizeOf(context);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,

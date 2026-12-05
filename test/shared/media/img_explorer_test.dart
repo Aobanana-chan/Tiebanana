@@ -613,4 +613,156 @@ void main() {
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
   });
+
+  testWidgets('放大后未超出视口宽度的图片可直接横向滑动切图，且上下拖带偏移不误切图', (tester) async {
+    const url1 = 'https://test.invalid/zoom-narrow-1.png';
+    const url2 = 'https://test.invalid/zoom-narrow-2.png';
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+    final picture = recorder.endRecording();
+    final image1 = await tester.runAsync(() => picture.toImage(40, 800));
+    final image2 = image1!.clone();
+    picture.dispose();
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        ExtendedNetworkImageProvider(url1, cache: true),
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image1))));
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        ExtendedNetworkImageProvider(url2, cache: true),
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image2))));
+
+    final controller = ExtendedPageController();
+    addTearDown(controller.dispose);
+    await open(
+      tester,
+      ZoomedImgExplorer(
+        imgUrls: const [url1, url2],
+        pageController: controller,
+        heroTagSalt: 'zoom-narrow-swipe',
+      ),
+      size: const Size(390, 844),
+    );
+    await tester.pump();
+
+    final gesture = tester
+        .state<ExtendedImageGestureState>(find.byType(ExtendedImageGesture));
+    final center = tester.getCenter(find.byType(ExtendedImageGesture));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(gesture.gestureDetails!.totalScale, greaterThan(5.0));
+
+    // 先上下拖动超过 20 次采样再夹杂小幅横向抖动，不应误切页。
+    final beforeDy = gesture.gestureDetails!.offset!.dy;
+    final verticalDrag = await tester.startGesture(center);
+    for (var i = 0; i < 24; i++) {
+      await verticalDrag.moveBy(const Offset(0, -3));
+    }
+    await verticalDrag.moveBy(const Offset(-25, 0));
+    await verticalDrag.moveBy(const Offset(0, -30));
+    await tester.pump();
+    expect(gesture.gestureDetails!.offset!.dy, lessThan(beforeDy - 30));
+    expect(controller.page, closeTo(0, .001));
+    await verticalDrag.up();
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+
+    // 放大状态下明确横向左滑，可直接切到下一张。
+    await tester.dragFrom(center, const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+
+    // 第二张也放大后，向右滑动可切回第一张。
+    final gesture2 = tester
+        .state<ExtendedImageGestureState>(find.byType(ExtendedImageGesture));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(gesture2.gestureDetails!.totalScale, greaterThan(5.0));
+
+    await tester.dragFrom(center, const Offset(320, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  });
+
+  testWidgets('放大后宽于视口的图片先平移至边缘，到达边缘后可滑动切图', (tester) async {
+    const url1 = 'https://test.invalid/zoom-wide-1.png';
+    const url2 = 'https://test.invalid/zoom-wide-2.png';
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.green, BlendMode.src);
+    final picture = recorder.endRecording();
+    final image1 = await tester.runAsync(() => picture.toImage(400, 400));
+    final image2 = image1!.clone();
+    picture.dispose();
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        ExtendedNetworkImageProvider(url1, cache: true),
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image1))));
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        ExtendedNetworkImageProvider(url2, cache: true),
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image2))));
+
+    final controller = ExtendedPageController();
+    addTearDown(controller.dispose);
+    await open(
+      tester,
+      ZoomedImgExplorer(
+        imgUrls: const [url1, url2],
+        pageController: controller,
+        heroTagSalt: 'zoom-wide-swipe',
+      ),
+      size: const Size(390, 844),
+    );
+    await tester.pump();
+
+    final gesture = tester
+        .state<ExtendedImageGestureState>(find.byType(ExtendedImageGesture));
+    final center = tester.getCenter(find.byType(ExtendedImageGesture));
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(gesture.gestureDetails!.totalScale, closeTo(2.5, .01));
+    expect(gesture.gestureDetails!.boundary.right, isFalse);
+
+    // 处于中心时向左拖动先平移图片到右边缘，不切页。
+    await tester.timedDragFrom(
+        center, const Offset(-400, 0), const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(gesture.gestureDetails!.boundary.right, isTrue);
+
+    // 在右边缘向右拖动应回拉平移图片，不切页。
+    await tester.timedDragFrom(
+        center, const Offset(120, 0), const Duration(milliseconds: 160));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(gesture.gestureDetails!.boundary.right, isFalse);
+
+    // 再次平移回右边缘后，继续向左滑动可切到下一张。
+    await tester.timedDragFrom(
+        center, const Offset(-260, 0), const Duration(milliseconds: 160));
+    await tester.pumpAndSettle();
+    expect(gesture.gestureDetails!.boundary.right, isTrue);
+    await tester.dragFrom(center, const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  });
 }
