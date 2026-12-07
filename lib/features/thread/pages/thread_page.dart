@@ -5,7 +5,7 @@ import 'package:extended_image/extended_image.dart';
 import 'package:extended_text_field/extended_text_field.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:tiebanana/core/platform/official_tieba.dart';
@@ -365,6 +365,9 @@ class ThreadPageMainState extends State<ThreadPageMain>
   // pid 响应可能只包含目标楼层之后的内容，先补全所在页再向前翻。
   int? _incompleteLocatedPn;
   final Map<String, GlobalKey> _floorKeys = <String, GlobalKey>{};
+  final GlobalKey _floorSliverKey = GlobalKey();
+  final Map<String, double> _floorExtentCache = <String, double>{};
+  _PrependAnchorRequest? _pendingPrependAnchor;
   bool _initialFloorJumpStarted = false;
 
   // 两种模式各自记录页码和是否有更多，切换时保留各自的翻页进度。
@@ -570,7 +573,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
   /// 后台更新不替换 State / 滚动控制器，保留旧楼层与已经展开的内容。
   void applyFreshPage(TiebaThreadPage page,
       {bool onlyLz = false, bool completePage = false}) {
-    final pn = page.page.currentPage;
+    final int pn = math.max(1, page.page.currentPage);
     final key = onlyLz ? -pn : pn;
     final bool hasNormal = info.postPage.keys.any((int k) => k > 0);
     final bool nonContiguous = !onlyLz &&
@@ -590,6 +593,8 @@ class ThreadPageMainState extends State<ThreadPageMain>
           for (final TiebaThreadPagePost p in list) p.id,
       };
       _floorKeys.removeWhere((String id, _) => !activeIds.contains(id));
+      _floorExtentCache.removeWhere((String id, _) => !activeIds.contains(id));
+      _pendingPrependAnchor = null;
     } else {
       info.postPage[key] = ThreadCache.mergePosts(
           info.postPage[key] ?? [], page.posts,
@@ -637,7 +642,9 @@ class ThreadPageMainState extends State<ThreadPageMain>
             _mergeTotalPage(_normalTotalPage, page.page, pn, _normalBottomPn);
       }
       if (!completePage) {
-        _incompleteLocatedPn = pn;
+        if (nonContiguous || pn <= _normalTopPn) {
+          _incompleteLocatedPn = pn;
+        }
       } else if (_incompleteLocatedPn == pn) {
         _incompleteLocatedPn = null;
       }
@@ -1106,24 +1113,21 @@ class ThreadPageMainState extends State<ThreadPageMain>
       await Global.threadCache.savePage(cacheUid, page,
           onlyLz: lz, stored: isStored && (Global.setting.markedCache ?? true));
       if (!mounted) return;
-      // 记录仍可见的楼层；补入前页后按同一楼层校正滚动位置。
-      GlobalKey? anchor;
-      double? anchorY;
-      final double oldExtent =
-          _controller.hasClients ? _controller.position.maxScrollExtent : 0;
-      final double oldOffset = _controller.hasClients ? _controller.offset : 0;
+      // 记录当前首条可见楼层在列表中的位置；补入前页后在同一次布局里精确修正滚动偏移，
+      // 避免帧间闪烁、锚点卸载和估算 maxScrollExtent 引发的剧烈跳动。
+      String? anchorFloorId;
+      double oldAnchorSliverOffset = 0;
+      double oldPrecedingExtent = 0;
       if (previous) {
-        for (final TiebaThreadPagePost post in _sortedFloors()) {
-          final GlobalKey? key = _floorKeys[post.id];
-          final RenderObject? render = key?.currentContext?.findRenderObject();
-          if (render is RenderBox && render.attached) {
-            final double y = render.localToGlobal(Offset.zero).dy;
-            if (y + render.size.height > kToolbarHeight &&
-                y < MediaQuery.sizeOf(context).height) {
-              anchor = key;
-              anchorY = y;
-              break;
-            }
+        final RenderObject? sliverObj =
+            _floorSliverKey.currentContext?.findRenderObject();
+        if (sliverObj is _RenderThreadFloorSliverList && sliverObj.attached) {
+          final _CapturedFloorAnchor? captured =
+              sliverObj.captureAnchorForPrepend(_sortedFloors());
+          if (captured != null) {
+            anchorFloorId = captured.floorId;
+            oldAnchorSliverOffset = captured.sliverOffset;
+            oldPrecedingExtent = captured.precedingExtent;
           }
         }
       }
@@ -1170,26 +1174,26 @@ class ThreadPageMainState extends State<ThreadPageMain>
       info.topPn = lz ? _lzTopPn : _normalTopPn;
       info.bottomPn = lz ? _lzBottomPn : _normalBottomPn;
       info.userListSet.addAll(page.userListSet);
+      _PrependAnchorRequest? nextAnchor;
+      if (previous && anchorFloorId != null) {
+        final List<TiebaThreadPagePost> updatedFloors = _sortedFloors();
+        final int newIndex = updatedFloors
+            .indexWhere((TiebaThreadPagePost p) => p.id == anchorFloorId);
+        if (newIndex >= 0) {
+          nextAnchor = _PrependAnchorRequest(
+            anchorIndex: newIndex,
+            oldAnchorSliverOffset: oldAnchorSliverOffset,
+            oldPrecedingExtent: oldPrecedingExtent,
+          );
+        }
+      }
       setState(() {
+        _pendingPrependAnchor = nextAnchor;
         _loading = false;
         collectImages();
         _threadAgree ??= _createThreadAgree();
       });
       _scheduleVisiblePageSync();
-      if (previous) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_controller.hasClients) return;
-          final RenderObject? render =
-              anchor?.currentContext?.findRenderObject();
-          final double delta =
-              render is RenderBox && render.attached && anchorY != null
-                  ? render.localToGlobal(Offset.zero).dy - anchorY
-                  : _controller.position.maxScrollExtent - oldExtent;
-          _controller.jumpTo((oldOffset + delta).clamp(
-              _controller.position.minScrollExtent,
-              _controller.position.maxScrollExtent));
-        });
-      }
     } catch (e) {
       if (!mounted) return;
       session.fail(e);
@@ -1228,6 +1232,7 @@ class ThreadPageMainState extends State<ThreadPageMain>
     _newBottomFloorIds.clear();
     _bottomPull.value = 0;
     _jumpInput.clear();
+    _pendingPrependAnchor = null;
     setState(() {
       _previousFailed = false;
       _nextFailed = false;
@@ -1343,6 +1348,8 @@ class ThreadPageMainState extends State<ThreadPageMain>
           for (final TiebaThreadPagePost p in list) p.id,
       };
       _floorKeys.removeWhere((String id, _) => !activeIds.contains(id));
+      _floorExtentCache.removeWhere((String id, _) => !activeIds.contains(id));
+      _pendingPrependAnchor = null;
 
       collectImages();
       _threadAgree ??= _createThreadAgree();
@@ -1455,12 +1462,16 @@ class ThreadPageMainState extends State<ThreadPageMain>
     );
   }
 
-  List<Widget> buildFloor({bool desktop = false, bool twoCol = false}) {
+  List<Widget> buildFloor({
+    bool desktop = false,
+    bool twoCol = false,
+    List<TiebaThreadPagePost>? sortedFloors,
+  }) {
     final String ownerUid = info.thread.authorUid.isNotEmpty
         ? info.thread.authorUid
         : (_firstPost?.uid ?? '');
     final List<Widget> widgets = <Widget>[];
-    for (final TiebaThreadPagePost floor in _sortedFloors()) {
+    for (final TiebaThreadPagePost floor in sortedFloors ?? _sortedFloors()) {
       final card = ThreadFloorComment(
         key: _floorKeys.putIfAbsent(floor.id, GlobalKey.new),
         allImgs: info.imgs,
@@ -1890,6 +1901,9 @@ class ThreadPageMainState extends State<ThreadPageMain>
           if (width >= AppBreakpoints.compactMax) {
             return _buildDesktopShell(context, tokens, first, width);
           }
+          final List<TiebaThreadPagePost> sortedFloors = _sortedFloors();
+          final List<String> floorIds =
+              sortedFloors.map((TiebaThreadPagePost p) => p.id).toList();
           return Column(
             children: <Widget>[
               Expanded(
@@ -2002,9 +2016,13 @@ class ThreadPageMainState extends State<ThreadPageMain>
                             // 前插更早楼层后被移出视口的旧楼层若留在 _keepAliveBucket，
                             // 其内嵌 SelectionArea/ExtendedText 会在未重新布局时触发
                             // !debugNeedsLayout 断言，因此关闭自动保活。
-                            SliverList(
+                            _ThreadFloorSliverList(
+                              key: _floorSliverKey,
+                              floorIds: floorIds,
+                              extentCache: _floorExtentCache,
+                              pendingAnchor: _pendingPrependAnchor,
                               delegate: SliverChildListDelegate(
-                                buildFloor(),
+                                buildFloor(sortedFloors: sortedFloors),
                                 addAutomaticKeepAlives: false,
                               ),
                             ),
@@ -2113,7 +2131,11 @@ class ThreadPageMainState extends State<ThreadPageMain>
   ) {
     final bool twoCol = width >= AppBreakpoints.mediumMax;
     final double sideWidth = width >= 1100 ? 288 : 268;
-    final List<Widget> floors = buildFloor(desktop: true, twoCol: twoCol);
+    final List<TiebaThreadPagePost> sortedFloors = _sortedFloors();
+    final List<String> floorIds =
+        sortedFloors.map((TiebaThreadPagePost p) => p.id).toList();
+    final List<Widget> floors =
+        buildFloor(desktop: true, twoCol: twoCol, sortedFloors: sortedFloors);
     final int currentPage = _visiblePage;
     final int? totalPage = _currentTotalPage;
 
@@ -2259,7 +2281,11 @@ class ThreadPageMainState extends State<ThreadPageMain>
                   if (_hasPrevious || (_loading && _loadingPrevious))
                     SliverToBoxAdapter(child: _previousPageEntry(tokens)),
                   // 与竖屏列表一致，避免 InkWell 悬停保活导致未布局段落触发选择区域断言。
-                  SliverList(
+                  _ThreadFloorSliverList(
+                    key: _floorSliverKey,
+                    floorIds: floorIds,
+                    extentCache: _floorExtentCache,
+                    pendingAnchor: _pendingPrependAnchor,
                     delegate: SliverChildListDelegate(
                       floors,
                       addAutomaticKeepAlives: false,
@@ -2862,6 +2888,278 @@ class ThreadPageMainState extends State<ThreadPageMain>
   }
 }
 
+class _CapturedFloorAnchor {
+  const _CapturedFloorAnchor({
+    required this.floorId,
+    required this.sliverOffset,
+    required this.precedingExtent,
+  });
+
+  final String floorId;
+  final double sliverOffset;
+  final double precedingExtent;
+}
+
+class _PrependAnchorRequest {
+  _PrependAnchorRequest({
+    required this.anchorIndex,
+    required this.oldAnchorSliverOffset,
+    required this.oldPrecedingExtent,
+  });
+
+  final int anchorIndex;
+  final double oldAnchorSliverOffset;
+  final double oldPrecedingExtent;
+  bool consumed = false;
+}
+
+class _ThreadFloorSliverList extends SliverMultiBoxAdaptorWidget {
+  const _ThreadFloorSliverList({
+    super.key,
+    required super.delegate,
+    required this.floorIds,
+    required this.extentCache,
+    required this.pendingAnchor,
+  });
+
+  final List<String> floorIds;
+  final Map<String, double> extentCache;
+  final _PrependAnchorRequest? pendingAnchor;
+
+  @override
+  SliverMultiBoxAdaptorElement createElement() =>
+      SliverMultiBoxAdaptorElement(this, replaceMovedChildren: true);
+
+  @override
+  _RenderThreadFloorSliverList createRenderObject(BuildContext context) {
+    final SliverMultiBoxAdaptorElement element =
+        context as SliverMultiBoxAdaptorElement;
+    return _RenderThreadFloorSliverList(
+      childManager: element,
+      floorIds: floorIds,
+      extentCache: extentCache,
+      pendingAnchor: pendingAnchor,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderThreadFloorSliverList renderObject,
+  ) {
+    renderObject
+      ..floorIds = floorIds
+      ..extentCache = extentCache
+      ..pendingAnchor = pendingAnchor;
+  }
+
+  @override
+  double? estimateMaxScrollOffset(
+    SliverConstraints? constraints,
+    int firstIndex,
+    int lastIndex,
+    double leadingScrollOffset,
+    double trailingScrollOffset,
+  ) {
+    if (lastIndex >= floorIds.length - 1) {
+      return trailingScrollOffset;
+    }
+    double totalAfter = 0;
+    int unknownAfter = 0;
+    for (int i = lastIndex + 1; i < floorIds.length; i++) {
+      final double? cached = extentCache[floorIds[i]];
+      if (cached != null) {
+        totalAfter += cached;
+      } else {
+        unknownAfter++;
+      }
+    }
+    if (unknownAfter == 0) {
+      return trailingScrollOffset + totalAfter;
+    }
+    final int reifiedCount = lastIndex - firstIndex + 1;
+    if (reifiedCount <= 0) return null;
+    final double averageExtent =
+        (trailingScrollOffset - leadingScrollOffset) / reifiedCount;
+    return trailingScrollOffset + totalAfter + averageExtent * unknownAfter;
+  }
+}
+
+class _RenderThreadFloorSliverList extends RenderSliverList {
+  _RenderThreadFloorSliverList({
+    required super.childManager,
+    required List<String> floorIds,
+    required Map<String, double> extentCache,
+    required _PrependAnchorRequest? pendingAnchor,
+  })  : _floorIds = floorIds,
+        _extentCache = extentCache,
+        _pendingAnchor = pendingAnchor;
+
+  List<String> _floorIds;
+  set floorIds(List<String> value) {
+    _floorIds = value;
+  }
+
+  Map<String, double> _extentCache;
+  set extentCache(Map<String, double> value) {
+    _extentCache = value;
+  }
+
+  _PrependAnchorRequest? _pendingAnchor;
+  set pendingAnchor(_PrependAnchorRequest? value) {
+    _pendingAnchor = value;
+  }
+
+  double? _lastCrossAxisExtent;
+
+  _CapturedFloorAnchor? captureAnchorForPrepend(
+      List<TiebaThreadPagePost> currentFloors) {
+    final double precedingExtent = constraints.precedingScrollExtent;
+    final double sliverScrollOffset = constraints.scrollOffset;
+    RenderBox? child = firstChild;
+    RenderBox? fallback;
+    while (child != null) {
+      final double? offset = childScrollOffset(child);
+      final int idx = indexOf(child);
+      if (offset != null && idx >= 0 && idx < currentFloors.length) {
+        fallback ??= child;
+        if (offset + paintExtentOf(child) > sliverScrollOffset) {
+          return _CapturedFloorAnchor(
+            floorId: currentFloors[idx].id,
+            sliverOffset: offset,
+            precedingExtent: precedingExtent,
+          );
+        }
+      }
+      child = childAfter(child);
+    }
+    if (fallback != null) {
+      final int idx = indexOf(fallback);
+      return _CapturedFloorAnchor(
+        floorId: currentFloors[idx].id,
+        sliverOffset: childScrollOffset(fallback) ?? 0,
+        precedingExtent: precedingExtent,
+      );
+    }
+    return null;
+  }
+
+  void _recordChildExtent(int index, RenderBox child) {
+    if (index >= 0 && index < _floorIds.length && child.hasSize) {
+      _extentCache[_floorIds[index]] = paintExtentOf(child);
+    }
+  }
+
+  void _recordMeasuredExtents() {
+    RenderBox? child = firstChild;
+    while (child != null) {
+      _recordChildExtent(indexOf(child), child);
+      child = childAfter(child);
+    }
+  }
+
+  double? _measureCorrectionForAnchor(
+    _PrependAnchorRequest request,
+    int totalCount,
+  ) {
+    childManager.didStartLayout();
+    childManager.setDidUnderflow(false);
+
+    if (totalCount <= 0) return null;
+    final BoxConstraints childConstraints = constraints.asBoxConstraints();
+
+    if (firstChild == null && !addInitialChild()) {
+      return null;
+    }
+
+    while (firstChild != null && indexOf(firstChild!) > 0) {
+      final RenderBox? inserted =
+          insertAndLayoutLeadingChild(childConstraints, parentUsesSize: true);
+      if (inserted == null) return null;
+    }
+    if (firstChild == null || indexOf(firstChild!) != 0) {
+      return null;
+    }
+
+    final SliverMultiBoxAdaptorParentData firstParentData =
+        firstChild!.parentData! as SliverMultiBoxAdaptorParentData;
+    firstParentData.layoutOffset = 0.0;
+    firstChild!.layout(childConstraints, parentUsesSize: true);
+    _recordChildExtent(0, firstChild!);
+
+    double targetStartOffset = 0.0;
+    final int targetIndex = request.anchorIndex;
+    if (targetIndex > 0) {
+      RenderBox trailing = firstChild!;
+      double endScrollOffset = paintExtentOf(firstChild!);
+      for (int index = 1; index <= targetIndex; index++) {
+        RenderBox? child = childAfter(trailing);
+        if (child == null || indexOf(child) != index) {
+          child = insertAndLayoutChild(
+            childConstraints,
+            after: trailing,
+            parentUsesSize: true,
+          );
+          if (child == null) return null;
+        } else {
+          child.layout(childConstraints, parentUsesSize: true);
+        }
+        final SliverMultiBoxAdaptorParentData childParentData =
+            child.parentData! as SliverMultiBoxAdaptorParentData;
+        childParentData.layoutOffset = endScrollOffset;
+        _recordChildExtent(index, child);
+        trailing = child;
+        if (index == targetIndex) {
+          targetStartOffset = endScrollOffset;
+        } else {
+          endScrollOffset += paintExtentOf(child);
+        }
+      }
+    }
+
+    final double newAnchorAbs =
+        constraints.precedingScrollExtent + targetStartOffset;
+    final double oldAnchorAbs =
+        request.oldPrecedingExtent + request.oldAnchorSliverOffset;
+    double correction = newAnchorAbs - oldAnchorAbs;
+    if (parent is RenderViewportBase) {
+      final double currentPixels = (parent! as RenderViewportBase).offset.pixels;
+      if (currentPixels >= 0 && currentPixels + correction < 0) {
+        correction = -currentPixels;
+      }
+    }
+    return correction;
+  }
+
+  @override
+  void performLayout() {
+    if (_lastCrossAxisExtent != null &&
+        _lastCrossAxisExtent != constraints.crossAxisExtent) {
+      _extentCache.clear();
+    }
+    _lastCrossAxisExtent = constraints.crossAxisExtent;
+
+    final _PrependAnchorRequest? request = _pendingAnchor;
+    if (request != null && !request.consumed) {
+      final int totalCount = childManager.childCount;
+      final int targetIndex = request.anchorIndex;
+      if (targetIndex < 0 || targetIndex >= totalCount) {
+        request.consumed = true;
+      } else {
+        final double? correction =
+            _measureCorrectionForAnchor(request, totalCount);
+        request.consumed = true;
+        if (correction != null && correction.abs() > precisionErrorTolerance) {
+          geometry = SliverGeometry(scrollOffsetCorrection: correction);
+          return;
+        }
+      }
+    }
+    super.performLayout();
+    _recordMeasuredExtents();
+  }
+}
+
 /// 顶部保留原来的回弹；底部位移由刷新动画统一接管，避免松手后系统先回弹。
 class _ThreadScrollPhysics extends BouncingScrollPhysics {
   const _ThreadScrollPhysics({required this.bottomPull, super.parent});
@@ -2879,8 +3177,20 @@ class _ThreadScrollPhysics extends BouncingScrollPhysics {
       // 负向 overscroll 交给刷新区收起，不能先滚动内容再把展开距离清零。
       return delta;
     }
-    if (value > position.maxScrollExtent) {
-      return value - math.max(position.pixels, position.maxScrollExtent);
+    if (position.maxScrollExtent < position.pixels &&
+        position.pixels < value) {
+      return value - position.pixels;
+    }
+    if (position.pixels <= position.maxScrollExtent &&
+        position.maxScrollExtent < value) {
+      return value - position.maxScrollExtent;
+    }
+    if (position.maxScrollExtent < position.pixels &&
+        value <= position.pixels) {
+      if (value < position.minScrollExtent) {
+        return super.applyBoundaryConditions(position, value);
+      }
+      return 0.0;
     }
     return super.applyBoundaryConditions(position, value);
   }

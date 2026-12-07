@@ -803,4 +803,209 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('中间页向上加载高差悬殊的大页时，首条可见楼层原地不动、不超界白屏也不连环翻页',
+      (tester) async {
+    TiebaThreadPagePost sizedPost(int floor, int lines) => TiebaThreadPagePost(
+          id: '$floor',
+          title: '',
+          floor: '$floor',
+          lbsInfo: '',
+          subPostList: [],
+          subPostNumber: '0',
+          agreeNum: '10',
+          content: [
+            TiebaTextContent(
+              text: [
+                for (int l = 0; l < lines; l++) '第$floor楼第${l + 1}行内容用于拉开高度差',
+              ].join('\n'),
+            ),
+          ],
+          createTime: '1700000000',
+          isFirstFloor: floor == 1,
+          isInnerFloor: false,
+          portrait: '',
+          uid: '7',
+          nameShow: '测试用户',
+          username: 'test',
+        );
+
+    // 从第 3 页（30 条短楼层）开始。
+    final page3 = _page(3, more: true, start: 62, end: 91);
+    page3.posts
+      ..clear()
+      ..addAll([for (int i = 62; i <= 91; i++) sizedPost(i, 1)]);
+    final key = await _mount(tester, page3);
+    await tester.pumpAndSettle();
+
+    final position =
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    final anchor = find.byWidgetPredicate(
+        (w) => w is ThreadFloorComment && w.postMain.id == '62');
+
+    // 向上拉动触发加载第 2 页：前 5 层极高、后 25 层极矮。
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
+    await tester.pump();
+    expect(api.calls, [2]);
+    final double beforeY = tester.getTopLeft(anchor).dy;
+
+    final page2 = _page(2, more: true, start: 32, end: 61);
+    page2.posts
+      ..clear()
+      ..addAll([
+        for (int i = 32; i <= 36; i++) sizedPost(i, 24),
+        for (int i = 37; i <= 61; i++) sizedPost(i, 1),
+      ]);
+    api.pending!.complete(page2);
+    await tester.pump();
+
+    // 同一帧完成后，第 62 楼仍停在原本位置且没有超出 maxScrollExtent，也没连环请求第 1 页。
+    expect(anchor, findsOneWidget);
+    expect(tester.getTopLeft(anchor).dy, closeTo(beforeY, 0.5));
+    expect(position.pixels, lessThanOrEqualTo(position.maxScrollExtent));
+    expect(api.calls, [2]);
+
+    // 再继续向上滑到顶部并加载第 1 页（前矮后高 + 首楼 1 楼出现），第 32 楼同样原地不动。
+    await tester.pumpAndSettle();
+    position.jumpTo(position.minScrollExtent + 120);
+    await tester.pumpAndSettle();
+
+    final anchor32 = find.byWidgetPredicate(
+        (w) => w is ThreadFloorComment && w.postMain.id == '32');
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 80));
+    await tester.pump();
+    expect(api.calls, [2, 1]);
+    final double before32Y = tester.getTopLeft(anchor32).dy;
+
+    final page1 = _page(1, more: true, start: 1, end: 31);
+    page1.posts
+      ..clear()
+      ..addAll([
+        sizedPost(1, 10)..title = '主楼标题',
+        for (int i = 2; i <= 10; i++) sizedPost(i, 1),
+        for (int i = 11; i <= 31; i++) sizedPost(i, 12),
+      ]);
+    api.pending!.complete(page1);
+    await tester.pump();
+
+    expect(anchor32, findsOneWidget);
+    expect(tester.getTopLeft(anchor32).dy, closeTo(before32Y, 0.5));
+    expect(position.pixels, lessThanOrEqualTo(position.maxScrollExtent));
+    expect(key.currentState!.info.postList.length, 91);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏模式从中间页向上翻阅，补入前页后锚点楼层位置保持不变', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final page3 = _page(3, more: true, start: 62, end: 91);
+    final key = GlobalKey<ThreadPageMainState>();
+    await tester.pumpWidget(ChangeNotifierProvider(
+      create: (_) => APPSettingProvider(),
+      child: MaterialApp(
+        theme: TiebananaTheme.light(seedOf('blue'), 16),
+        home: ThreadPageMain(
+          key: key,
+          kz: '123',
+          page: page3,
+          pid: null,
+          pn: 3,
+          initPost: page3.posts,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final anchor = find.byWidgetPredicate(
+        (w) => w is ThreadFloorComment && w.postMain.id == '62');
+    final double beforeY = tester.getTopLeft(anchor).dy;
+
+    key.currentState!.prevPage();
+    await tester.pump();
+    expect(api.calls, [2]);
+    api.pending!.complete(_page(2, more: true, start: 32, end: 61));
+    await tester.pump();
+
+    expect(anchor, findsOneWidget);
+    expect(tester.getTopLeft(anchor).dy, closeTo(beforeY, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('applyFreshPage 收到 currentPage 为 0 时不会清空已有楼层', (tester) async {
+    final key = await _mount(tester, _page(2, more: true, start: 10, end: 15));
+    await tester.pumpAndSettle();
+
+    final weirdPage = _page(0, more: true, start: 10, end: 15);
+    key.currentState!.applyFreshPage(weirdPage);
+    await tester.pump();
+
+    expect(key.currentState!.info.postList, isNotEmpty);
+    expect(key.currentState!.info.postPage.keys, isNot(contains(0)));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('惯性向上滑动期间前页返回，列表继续平滑滚动且不丢失或卡住', (tester) async {
+    TiebaThreadPagePost sizedPost(int floor) => TiebaThreadPagePost(
+          id: '$floor',
+          title: '',
+          floor: '$floor',
+          lbsInfo: '',
+          subPostList: [],
+          subPostNumber: '0',
+          agreeNum: '5',
+          content: [
+            TiebaTextContent(text: '第$floor楼内容\n第二行\n第三行'),
+          ],
+          createTime: '1700000000',
+          isFirstFloor: false,
+          isInnerFloor: false,
+          portrait: '',
+          uid: '7',
+          nameShow: '测试用户',
+          username: 'test',
+        );
+
+    final page3 = _page(3, more: true, start: 62, end: 91);
+    page3.posts
+      ..clear()
+      ..addAll([for (int i = 62; i <= 91; i++) sizedPost(i)]);
+    await _mount(tester, page3);
+    await tester.pumpAndSettle();
+
+    final position =
+        tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+    position.jumpTo(700);
+    await tester.pumpAndSettle();
+
+    // 向下轻滑（向上翻阅）并带惯性。
+    await tester.fling(find.byType(CustomScrollView), const Offset(0, 220), 900);
+    await tester.pump();
+    expect(api.calls, [2]);
+
+    final page2 = _page(2, more: true, start: 32, end: 61);
+    page2.posts
+      ..clear()
+      ..addAll([for (int i = 32; i <= 61; i++) sizedPost(i)]);
+    api.pending!.complete(page2);
+    for (int i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    if (api.calls.length > 1) {
+      final page1 = _page(1, more: true, start: 1, end: 31);
+      page1.posts
+        ..clear()
+        ..addAll([for (int i = 1; i <= 31; i++) sizedPost(i)]);
+      api.pending!.complete(page1);
+      for (int i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    expect(position.pixels, greaterThanOrEqualTo(0));
+    expect(position.pixels, lessThanOrEqualTo(position.maxScrollExtent));
+    expect(find.byType(ThreadFloorComment), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
 }
