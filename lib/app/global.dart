@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kDebugMode, TargetPlatform;
@@ -103,7 +105,7 @@ class Global {
     tiebaAPI = _createTiebaApi();
 
     await tiebaAPI.init();
-    await refreshLoggedInUser();
+    await refreshLoggedInUserOnStartup();
 
     //初始化数据库
     await daoapi.init();
@@ -198,14 +200,43 @@ class Global {
     await tiebaAPI.init();
   }
 
+  /// 启动阶段同步当前账号：
+  /// - 已有本地 `uid` 时不阻塞开屏，改为后台静默刷新，避免弱网/离线把用户困在启动页；
+  /// - 缺少本地 `uid` 时短暂等待一次网络，超时后同样放行进入应用。
+  static Future<void> refreshLoggedInUserOnStartup({
+    Duration missingUidTimeout = const Duration(seconds: 3),
+  }) async {
+    if (!tiebaAPI.isLogin) return;
+    final bool hasCachedUid =
+        (profile.getString(AccountStore.currentUidKey) ?? '').isNotEmpty;
+    if (hasCachedUid) {
+      unawaited(refreshLoggedInUser());
+      return;
+    }
+    await refreshLoggedInUser().timeout(missingUidTimeout, onTimeout: () {});
+  }
+
   /// 刷新账号元数据；服务端拒绝登录或离线时保留本地凭证。
   /// 后端和数据库的基础初始化错误仍交由启动页处理。
   static Future<void> refreshLoggedInUser() async {
-    if (!tiebaAPI.isLogin) return;
+    final TiebaApi api = tiebaAPI;
+    if (!api.isLogin) return;
+    final String? startedUid = AccountStore.currentUid;
+    final bool hadAccountMetadata = AccountStore.current != null;
     try {
-      final MyUserData userInfo = await tiebaAPI.getMyInfo();
-      await profile.setString("uid", userInfo.id.toString());
-      await AccountStore.rememberLogin(userInfo);
+      final MyUserData userInfo = await api.getMyInfo();
+      // 等待期间用户可能已切换或退出账号，放弃旧后端实例的结果以免串号。
+      if (!identical(tiebaAPI, api) || !api.isLogin) return;
+      if (startedUid != null && AccountStore.currentUid != startedUid) return;
+      final int rawUid = userInfo.id > 0 ? userInfo.id : userInfo.uid;
+      final String uid = rawUid > 0 ? '$rawUid' : '';
+      if (uid.isNotEmpty) {
+        await profile.setString("uid", uid);
+      }
+      await AccountStore.rememberLogin(
+        userInfo,
+        notify: !hadAccountMetadata || startedUid != uid,
+      );
     } catch (error, stackTrace) {
       AppLog.shared.error('account.refresh_failed', error, stackTrace);
       debugPrint('启动时刷新账号信息失败，保留本地账号：$error');

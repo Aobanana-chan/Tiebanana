@@ -4,6 +4,10 @@ import 'package:tiebanana/app/global.dart';
 
 ///用户信息Model类
 class User with ChangeNotifier {
+  User() {
+    AccountStore.changes.addListener(_onAccountStoreChanged);
+  }
+
   //登陆状态
   bool _islogin = Global.tiebaAPI.isLogin;
   bool get isLogin => Global.tiebaAPI.isLogin;
@@ -29,6 +33,28 @@ class User with ChangeNotifier {
       // 构建中的收藏、个人页可以安全读取。
       _uid = Global.profile.getString("uid") ?? "";
       return _uid!;
+    }
+  }
+
+  @override
+  void dispose() {
+    AccountStore.changes.removeListener(_onAccountStoreChanged);
+    super.dispose();
+  }
+
+  void _onAccountStoreChanged() {
+    final String? prevUid = _uid;
+    final String prevName = _name;
+    _uid = null;
+    final String nextUid = uid;
+    final String nextName = AccountStore.current?.name ?? '';
+    final bool now = Global.tiebaAPI.isLogin;
+    if (now != _islogin ||
+        nextName != prevName ||
+        (prevUid != null && prevUid != nextUid)) {
+      _islogin = now;
+      _name = nextName;
+      notifyListeners();
     }
   }
 

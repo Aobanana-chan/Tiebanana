@@ -235,4 +235,38 @@ void main() {
     expect(find.byType(_FakeApp), findsOneWidget);
     expect(identical(tester.element(find.byType(_FakeApp)), first), isTrue);
   });
+
+  testWidgets('初始化慢于动画时，底部加载点持续循环推进而不是冻住', (WidgetTester tester) async {
+    final BootState boot = BootState();
+    await tester.pumpWidget(BootstrapApp(boot: boot, app: const _FakeApp()));
+    await tester.pump();
+
+    // 走完前四拍，此时仍在等待初始化完成。
+    await _pump(tester, SplashTiming.introDuration + _tick);
+    final SplashPage firstWaitFrame =
+        tester.widget<SplashPage>(find.byType(SplashPage));
+    expect(firstWaitFrame.t, closeTo(SplashTiming.introTo, .001));
+
+    // 继续停留一段时间：主时间轴停在落定帧，但加载点相位持续推进。
+    await _pump(tester, const Duration(milliseconds: 180));
+    final SplashPage secondWaitFrame =
+        tester.widget<SplashPage>(find.byType(SplashPage));
+    expect(secondWaitFrame.t, closeTo(SplashTiming.introTo, .001));
+    expect(secondWaitFrame.dotPhaseOffset,
+        greaterThan(firstWaitFrame.dotPhaseOffset));
+
+    // 跨越一个呼吸周期后，相位依然在推进且不会卡死在 0 或 1。
+    final double beforeWrap = secondWaitFrame.dotPhaseOffset;
+    await _pump(tester, SplashTiming.dotPeriod + const Duration(milliseconds: 80));
+    final SplashPage thirdWaitFrame =
+        tester.widget<SplashPage>(find.byType(SplashPage));
+    expect(thirdWaitFrame.dotPhaseOffset, isNot(closeTo(beforeWrap, .02)));
+
+    // 初始化完成后正常交接摘掉开屏。
+    boot.markReady();
+    await tester.pump();
+    await _pump(tester, SplashTiming.handoffDuration + _tick);
+    expect(find.byType(SplashPage), findsNothing);
+    expect(find.byType(_FakeApp), findsOneWidget);
+  });
 }

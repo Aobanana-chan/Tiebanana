@@ -82,6 +82,9 @@ class _BootstrapAppState extends State<BootstrapApp>
   /// 前四拍：0 → 落定 / 字标合上。
   late final AnimationController _intro;
 
+  /// 四拍走完但初始化尚未完成时，驱动底部加载点继续循环呼吸。
+  late final AnimationController _waitDots;
+
   /// 交接：开屏推走 + 首屏浮起。
   late final AnimationController _handoff;
 
@@ -104,14 +107,19 @@ class _BootstrapAppState extends State<BootstrapApp>
       vsync: this,
       duration: SplashTiming.introDuration,
     );
+    _waitDots = AnimationController(
+      vsync: this,
+      duration: SplashTiming.dotPeriod,
+    );
     _handoff = AnimationController(
       vsync: this,
       duration: SplashTiming.handoffDuration,
     );
     _intro.addListener(_repaint);
+    _waitDots.addListener(_repaint);
     _handoff.addListener(_repaint);
     widget.boot.addListener(_onBootChanged);
-    _intro.forward().whenComplete(_maybeLeave);
+    _intro.forward().whenComplete(_onIntroCompleted);
   }
 
   @override
@@ -133,6 +141,7 @@ class _BootstrapAppState extends State<BootstrapApp>
   void dispose() {
     widget.boot.removeListener(_onBootChanged);
     _intro.dispose();
+    _waitDots.dispose();
     _handoff.dispose();
     super.dispose();
   }
@@ -143,6 +152,30 @@ class _BootstrapAppState extends State<BootstrapApp>
     if (!mounted) return;
     setState(() {});
     _maybeLeave();
+    _syncWaitDots();
+  }
+
+  void _onIntroCompleted() {
+    if (!mounted || !_intro.isCompleted) return;
+    _maybeLeave();
+    _syncWaitDots();
+  }
+
+  void _syncWaitDots() {
+    final bool shouldWait = !_leaving &&
+        !_splashGone &&
+        _intro.isCompleted &&
+        !widget.boot.value &&
+        widget.boot.error == null;
+    if (shouldWait) {
+      if (!_waitDots.isAnimating) {
+        // 从当前值继续循环，衔接 _intro 结束时无缝不断档。
+        _waitDots.repeat();
+      }
+    } else if (_waitDots.isAnimating) {
+      // 保留当前相位进入交接淡出，避免加载点跳帧。
+      _waitDots.stop();
+    }
   }
 
   void _skipIntro() {
@@ -155,18 +188,19 @@ class _BootstrapAppState extends State<BootstrapApp>
       return;
     }
     // forward(from:) 保留剩余段落的原速，落定波纹和字标收尾仍完整播放。
-    _intro.forward(from: target).whenComplete(_maybeLeave);
+    _intro.forward(from: target).whenComplete(_onIntroCompleted);
   }
 
   /// 四拍走完 **且** 初始化完成，才允许进入交接。
   ///
-  /// 初始化更慢时，开屏就停在落定那一帧、靠底部的加载点说明「还在初始化」；
+  /// 初始化更慢时，开屏停在落定那一帧、底部加载点持续循环提示「还在初始化」；
   /// 首次启动完整播放；后续启动可点击跳到落定波纹，再播完收尾。
   void _maybeLeave() {
     if (!mounted || _leaving || !widget.boot.value || !_intro.isCompleted) {
       return;
     }
     _leaving = true;
+    _syncWaitDots();
     _handoff.forward().whenComplete(() {
       if (mounted) {
         setState(() => _splashGone = true);
@@ -207,7 +241,11 @@ class _BootstrapAppState extends State<BootstrapApp>
                 ? GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: _skipIntro,
-                    child: SplashPage(t: t, tip: _tip),
+                    child: SplashPage(
+                      t: t,
+                      tip: _tip,
+                      dotPhaseOffset: _waitDots.value,
+                    ),
                   )
                 : Scaffold(
                     body: SafeArea(

@@ -16,13 +16,21 @@ import 'package:tiebanana/features/splash/splash_wordmark.dart';
 /// 布局与 `design/splash/splash.html` 对齐：
 /// 图标中心在屏高 40%、字标在 58%、加载点在 78%，图标宽度占屏宽 61%。
 class SplashPage extends StatelessWidget {
-  const SplashPage({super.key, required this.t, required this.tip});
+  const SplashPage({
+    super.key,
+    required this.t,
+    required this.tip,
+    this.dotPhaseOffset = 0,
+  });
 
   /// 设计毫秒。见 [SplashBeats]。
   final double t;
 
   /// 本次开屏展示的 Tips，见 [SplashTips]。
   final String tip;
+
+  /// 前四拍走完仍在等待初始化时，底部加载点的循环相位偏移（0–1）。
+  final double dotPhaseOffset;
 
   /// 概念图里的基准屏宽（iPhone 14 那一档）。
   static const double _refWidth = 390;
@@ -34,7 +42,7 @@ class SplashPage extends StatelessWidget {
     final double outK =
         ease(t, SplashBeats.out.from, SplashBeats.out.to, SplashCurves.gravity);
 
-    Widget content = _Content(t: t, tip: tip);
+    Widget content = _Content(t: t, tip: tip, dotPhaseOffset: dotPhaseOffset);
 
     // 交接：整屏向前推走（对应概念图的 `scale(1 + .07 * outK)` + 淡出）
     if (outK > 0) {
@@ -65,10 +73,15 @@ class SplashPage extends StatelessWidget {
 }
 
 class _Content extends StatelessWidget {
-  const _Content({required this.t, required this.tip});
+  const _Content({
+    required this.t,
+    required this.tip,
+    required this.dotPhaseOffset,
+  });
 
   final double t;
   final String tip;
+  final double dotPhaseOffset;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +131,13 @@ class _Content extends StatelessWidget {
               left: 0,
               right: 0,
               top: h * .78,
-              child: Center(child: _LoadingDots(t: t, size: 6 * s)),
+              child: Center(
+                child: _LoadingDots(
+                  t: t,
+                  size: 6 * s,
+                  phaseOffset: dotPhaseOffset,
+                ),
+              ),
             ),
             // 开屏动画下方的小提示：每次启动随机一条，见 [SplashTips]。
             Positioned(
@@ -197,10 +216,15 @@ class _Shine extends StatelessWidget {
 /// 底部三个加载点。开屏动画走完但 `Global.init()` 尚未完成时，
 /// 用它提示用户仍在初始化。
 class _LoadingDots extends StatelessWidget {
-  const _LoadingDots({required this.t, required this.size});
+  const _LoadingDots({
+    required this.t,
+    required this.size,
+    required this.phaseOffset,
+  });
 
   final double t;
   final double size;
+  final double phaseOffset;
 
   @override
   Widget build(BuildContext context) {
@@ -216,7 +240,10 @@ class _LoadingDots extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: List<Widget>.generate(3, (int i) {
           final double phase =
-              (t / SplashTiming.dotPeriod.inMilliseconds - i * .17) % 1;
+              (t / SplashTiming.dotPeriod.inMilliseconds +
+                      phaseOffset -
+                      i * .17) %
+                  1;
           final double k = .5 - .5 * math.cos(phase * math.pi * 2);
           return Padding(
             padding: EdgeInsets.symmetric(horizontal: size * .58),
