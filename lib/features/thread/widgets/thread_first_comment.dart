@@ -2,9 +2,9 @@ import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 
 import 'package:tieba_contract/tieba_contract.dart';
-import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/app/navigation/route_names.dart';
 import 'package:tiebanana/shared/media/image_load_fade.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
@@ -368,20 +368,21 @@ class _DesktopPhotoGrid extends StatelessWidget {
   }
 
   void _openLightbox(BuildContext context, TiebaImageContent image) {
-    final List<String> urls = allImgs.isNotEmpty
-        ? allImgs
-        : images.map((TiebaImageContent e) => e.displaySrc).toList();
+    final List<String> urls =
+        allImgs.isNotEmpty ? allImgs : images.map(postImageUrl).toList();
     final List<String?> origUrls = allOrgImgs.isNotEmpty
         ? allOrgImgs
         : images.map((TiebaImageContent e) => e.originalSrc).toList();
-    final int idx = urls.indexOf(image.displaySrc);
+    final int direct = urls.indexOf(postImageUrl(image));
+    final int found = direct < 0 ? urls.indexOf(image.displaySrc) : direct;
+    final int idx = found < 0 ? 0 : found;
     Navigator.push(
       context,
       ImageExplorerRoute(
         builder: (_) => ZoomedImgExplorer(
-          imgUrls: urls,
+          imgUrls: withCurrentImage(urls, idx, postImageUrl(image)),
           highQualityUrls: origUrls,
-          index: idx < 0 ? 0 : idx,
+          index: idx,
           heroTagSalt: 'first-photo-${identityHashCode(images)}',
         ),
       ),
@@ -391,10 +392,9 @@ class _DesktopPhotoGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final TiebananaTokens tokens = TiebananaTokens.of(context);
-    final int picSetting = Global.setting.pictureLoadSetting ?? 0;
 
     if (images.length == 1) {
-      return _buildSingleCell(context, tokens, images.first, picSetting);
+      return _buildSingleCell(context, tokens, images.first);
     }
 
     final int rows = (images.length / 2).ceil();
@@ -414,7 +414,6 @@ class _DesktopPhotoGrid extends StatelessWidget {
                           tokens,
                           images[r * 2 + c],
                           r * 2 + c,
-                          picSetting,
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -430,9 +429,7 @@ class _DesktopPhotoGrid extends StatelessWidget {
     BuildContext context,
     TiebananaTokens tokens,
     TiebaImageContent image,
-    int picSetting,
   ) {
-    final String url = picSetting == 2 ? image.originalSrc : image.lowFlowSrc;
     final double placeholderRatio = _aspectRatioOf(image) ?? (16 / 9);
     return MouseRegion(
       key: const ValueKey<String>('first-photo-single'),
@@ -444,12 +441,11 @@ class _DesktopPhotoGrid extends StatelessWidget {
           child: Container(
             width: double.infinity,
             color: tokens.fill,
-            child: ExtendedImage.network(
-              url.isEmpty ? image.displaySrc : url,
+            child: PostImage(
+              postImageUrl(image),
               width: double.infinity,
               fit: BoxFit.fitWidth,
-              cache: true,
-              loadStateChanged: (ExtendedImageState state) {
+              loadStateChanged: (state, retry) {
                 if (state.extendedImageLoadState == LoadState.completed) {
                   return ImageLoadFade.fromState(
                     state,
@@ -463,8 +459,12 @@ class _DesktopPhotoGrid extends StatelessWidget {
                   return AspectRatio(
                     aspectRatio: placeholderRatio,
                     child: Center(
-                      child: Icon(Icons.image_not_supported_outlined,
-                          color: tokens.textTertiary),
+                      child: IconButton(
+                        tooltip: '重新加载图片',
+                        onPressed: retry,
+                        icon: Icon(Icons.image_not_supported_outlined,
+                            color: tokens.textTertiary),
+                      ),
                     ),
                   );
                 }
@@ -482,9 +482,7 @@ class _DesktopPhotoGrid extends StatelessWidget {
     TiebananaTokens tokens,
     TiebaImageContent image,
     int index,
-    int picSetting,
   ) {
-    final String url = picSetting == 2 ? image.originalSrc : image.lowFlowSrc;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
@@ -498,11 +496,10 @@ class _DesktopPhotoGrid extends StatelessWidget {
               children: <Widget>[
                 Container(
                   color: tokens.fill,
-                  child: ExtendedImage.network(
-                    url.isEmpty ? image.displaySrc : url,
+                  child: PostImage(
+                    postImageUrl(image),
                     fit: BoxFit.cover,
-                    cache: true,
-                    loadStateChanged: (ExtendedImageState state) {
+                    loadStateChanged: (state, retry) {
                       if (state.extendedImageLoadState == LoadState.completed) {
                         return ImageLoadFade.fromState(
                           state,
@@ -511,8 +508,12 @@ class _DesktopPhotoGrid extends StatelessWidget {
                       }
                       if (state.extendedImageLoadState == LoadState.failed) {
                         return Center(
-                          child: Icon(Icons.image_not_supported_outlined,
-                              color: tokens.textTertiary),
+                          child: IconButton(
+                            tooltip: '重新加载图片',
+                            onPressed: retry,
+                            icon: Icon(Icons.image_not_supported_outlined,
+                                color: tokens.textTertiary),
+                          ),
                         );
                       }
                       return null;

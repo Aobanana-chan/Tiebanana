@@ -15,6 +15,7 @@ import 'package:tiebanana/shared/content/emoji_panel.dart';
 import 'package:tiebanana/shared/content/posting_risk_warning.dart';
 import 'package:tiebanana/shared/content/special_span.dart';
 import 'package:tiebanana/shared/content/tieba_parser.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/layout/app_breakpoints.dart';
 import 'package:tiebanana/shared/layout/page_wrap.dart';
 import 'package:tiebanana/shared/widgets/adaptive_panel.dart';
@@ -1393,8 +1394,10 @@ class ThreadPageMainState extends State<ThreadPageMain>
       for (final TiebaThreadPagePost post in page) {
         for (final TiebaPostContent content in post.content) {
           if (content is TiebaImageContent) {
-            info.imgs.add(content.displaySrc);
-            info.imgsOrgSrc.add(content.originalSrc);
+            final url = postImageUrl(content);
+            if (url.isEmpty) continue;
+            info.imgs.add(url);
+            info.imgsOrgSrc.add(content.originalSrc.trim());
           }
         }
       }

@@ -26,6 +26,7 @@ import 'package:tiebanana/features/thread/widgets/thread_reply_bar.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
 import 'package:tiebanana/shared/content/tieba_parser.dart';
 import 'package:tiebanana/shared/media/image_load_fade.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/features/thread/widgets/thread_poll_card.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
@@ -932,7 +933,7 @@ class _InnerPostImagesState extends State<_InnerPostImages> {
     final validIndex = valid.indexOf(image);
     Navigator.of(context).push(ImageExplorerRoute(
       builder: (_) => ZoomedImgExplorer(
-        imgUrls: valid.map((part) => part.displaySrc).toList(),
+        imgUrls: valid.map(postImageUrl).toList(),
         highQualityUrls: valid.map((part) => part.originalSrc).toList(),
         index: validIndex < 0 ? 0 : validIndex,
         heroTagSalt: _heroTagSalt,
@@ -979,13 +980,10 @@ class _InnerPostImagesState extends State<_InnerPostImages> {
                                       style: TextStyle(
                                           color: tokens.textSecondary)))
                             else
-                              ExtendedImage.network(
-                                pictureSetting == 2
-                                    ? images[i].displaySrc
-                                    : images[i].lowFlowSrc,
-                                cache: true,
+                              PostImage(
+                                postImageUrl(images[i]),
                                 fit: BoxFit.cover,
-                                loadStateChanged: (state) {
+                                loadStateChanged: (state, retry) {
                                   switch (state.extendedImageLoadState) {
                                     case LoadState.completed:
                                       return ImageLoadFade.fromState(
@@ -995,10 +993,15 @@ class _InnerPostImagesState extends State<_InnerPostImages> {
                                       );
                                     case LoadState.failed:
                                       return Center(
-                                          child: Text('[图片]',
-                                              style: TextStyle(
-                                                  color:
-                                                      tokens.textSecondary)));
+                                        child: IconButton(
+                                          tooltip: '重新加载图片',
+                                          onPressed: retry,
+                                          icon: Icon(
+                                              Icons
+                                                  .image_not_supported_outlined,
+                                              color: tokens.textTertiary),
+                                        ),
+                                      );
                                     case LoadState.loading:
                                       return Center(
                                           child: Icon(Icons.image_outlined,

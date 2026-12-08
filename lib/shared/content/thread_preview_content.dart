@@ -8,6 +8,7 @@ import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/content/special_span.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
 import 'package:tiebanana/shared/media/image_load_fade.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/media/video_player.dart';
 
 /// 列表摘要保留表情资源与动态表情地址。
@@ -126,12 +127,12 @@ class ThreadPreviewMedia extends StatelessWidget {
                   children: <Widget>[
                     if (media[i] case final TiebaImageContent image)
                       Thumbnail(
-                        imgs: images.map((c) => c.displaySrc).toList(),
+                        imgs: images.map(postImageUrl).toList(),
                         imgsOriginSrc:
                             images.map((c) => c.originalSrc).toList(),
                         controller: ExtendedPageController(
                             initialPage: images.indexOf(image)),
-                        img: image.displaySrc,
+                        img: postImageUrl(image),
                         animated: image.isAnimated,
                         gifBadgeMargin: EdgeInsets.only(
                           right: TiebananaMetrics.gapXs,

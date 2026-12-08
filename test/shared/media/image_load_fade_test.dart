@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tiebanana/core/cache/post_image_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
@@ -44,7 +45,7 @@ void main() {
   Completer<ImageInfo> registerPendingImage(String url) {
     final completer = Completer<ImageInfo>();
     PaintingBinding.instance.imageCache.putIfAbsent(
-      ExtendedNetworkImageProvider(url, cache: true),
+      PostImageProvider(url),
       () => OneFrameImageStreamCompleter(completer.future),
     );
     return completer;
@@ -236,9 +237,8 @@ void main() {
     const url = 'https://test.invalid/sync-hit.jpg';
     final image = await makeImage(tester, 160, 90);
     PaintingBinding.instance.imageCache.putIfAbsent(
-      ExtendedNetworkImageProvider(url, cache: true),
-      () =>
-          OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image))),
+      PostImageProvider(url),
+      () => OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image))),
     );
 
     await tester.pumpWidget(

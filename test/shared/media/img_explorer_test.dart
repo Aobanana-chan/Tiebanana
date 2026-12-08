@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:tiebanana/core/cache/post_image_provider.dart';
 import 'package:tiebanana/core/config/default_config.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
@@ -190,8 +191,8 @@ void main() {
       }));
       final image = find.byWidgetPredicate((widget) =>
           widget is ExtendedImage &&
-          widget.image is ExtendedNetworkImageProvider &&
-          (widget.image as ExtendedNetworkImageProvider).url == url);
+          widget.image is PostImageProvider &&
+          (widget.image as PostImageProvider).url == url);
       await tester.tap(find.byType(Hero));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
@@ -244,6 +245,12 @@ void main() {
     await tester.tap(find.byType(Thumbnail));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    expect(
+        tester
+            .widget<ZoomedImgExplorer>(find.byType(ZoomedImgExplorer))
+            .imgUrls
+            .first,
+        'https://test.invalid/low-flow-a.png');
     await tester.drag(
         find.byType(ExtendedImageGesturePageView), const Offset(-350, 0));
     await tester.pump();
@@ -261,8 +268,8 @@ void main() {
     // 返回时当前图片进入 Overlay，目标仍是最初点击的缩略图。
     final flyingImage = find.byWidgetPredicate((widget) =>
         widget is ExtendedImage &&
-        widget.image is ExtendedNetworkImageProvider &&
-        (widget.image as ExtendedNetworkImageProvider).url ==
+        widget.image is PostImageProvider &&
+        (widget.image as PostImageProvider).url ==
             'https://test.invalid/b-original.png');
     expect(tester.getSize(flyingImage).width,
         allOf(greaterThan(80), lessThan(390)));
@@ -336,7 +343,7 @@ void main() {
     final picture = recorder.endRecording();
     final image = await tester.runAsync(() => picture.toImage(80, 80));
     picture.dispose();
-    final provider = ExtendedNetworkImageProvider(url, cache: true);
+    final provider = PostImageProvider(url);
     PaintingBinding.instance.imageCache.putIfAbsent(
         provider,
         () => OneFrameImageStreamCompleter(
@@ -402,7 +409,7 @@ void main() {
     final image = await tester.runAsync(() => picture.toImage(80, 80));
     picture.dispose();
     PaintingBinding.instance.imageCache.putIfAbsent(
-        ExtendedNetworkImageProvider(preview, cache: true),
+        PostImageProvider(preview),
         () => OneFrameImageStreamCompleter(
             Future.value(ImageInfo(image: image!))));
     await open(
@@ -450,6 +457,40 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     PaintingBinding.instance.imageCache.clear();
     PaintingBinding.instance.imageCache.clearLiveImages();
+  });
+
+  testWidgets('省流量模式复用缓存预览，点击查看原图才请求未缓存的原图', (tester) async {
+    Global.setting.pictureLoadSetting = 0;
+    const preview = 'https://test.invalid/data-saving-preview.png';
+    const original = 'https://test.invalid/data-saving-original.png';
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+    final picture = recorder.endRecording();
+    final image = await tester.runAsync(() => picture.toImage(80, 80));
+    picture.dispose();
+    final provider = PostImageProvider(preview);
+    addTearDown(provider.evict);
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        provider,
+        () => OneFrameImageStreamCompleter(
+            Future.value(ImageInfo(image: image!))));
+
+    final originalImage = find.byWidgetPredicate((widget) =>
+        widget is ExtendedImage && widget.image == PostImageProvider(original));
+    await open(
+        tester,
+        const ZoomedImgExplorer(
+          imgUrls: [preview],
+          highQualityUrls: [original],
+          heroTagSalt: 'data-saving',
+        ));
+    expect(find.byType(ExtendedImageGesture), findsOneWidget);
+    expect(originalImage, findsNothing);
+
+    await tester.tap(find.text('查看原图'));
+    await tester.pump();
+    expect(originalImage, findsOneWidget);
+    expect(find.byType(ExtendedImageGesture), findsOneWidget);
   });
 
   testWidgets('右上角只保留图标保存入口，删除复制链接和更多菜单', (tester) async {
@@ -505,7 +546,7 @@ void main() {
       final picture = recorder.endRecording();
       final image = await tester.runAsync(() => picture.toImage(40, 800));
       picture.dispose();
-      final provider = ExtendedNetworkImageProvider(url, cache: true);
+      final provider = PostImageProvider(url);
       PaintingBinding.instance.imageCache.putIfAbsent(
           provider,
           () => OneFrameImageStreamCompleter(
@@ -624,11 +665,11 @@ void main() {
     final image2 = image1!.clone();
     picture.dispose();
     PaintingBinding.instance.imageCache.putIfAbsent(
-        ExtendedNetworkImageProvider(url1, cache: true),
+        PostImageProvider(url1),
         () => OneFrameImageStreamCompleter(
             Future.value(ImageInfo(image: image1))));
     PaintingBinding.instance.imageCache.putIfAbsent(
-        ExtendedNetworkImageProvider(url2, cache: true),
+        PostImageProvider(url2),
         () => OneFrameImageStreamCompleter(
             Future.value(ImageInfo(image: image2))));
 
@@ -705,11 +746,11 @@ void main() {
     final image2 = image1!.clone();
     picture.dispose();
     PaintingBinding.instance.imageCache.putIfAbsent(
-        ExtendedNetworkImageProvider(url1, cache: true),
+        PostImageProvider(url1),
         () => OneFrameImageStreamCompleter(
             Future.value(ImageInfo(image: image1))));
     PaintingBinding.instance.imageCache.putIfAbsent(
-        ExtendedNetworkImageProvider(url2, cache: true),
+        PostImageProvider(url2),
         () => OneFrameImageStreamCompleter(
             Future.value(ImageInfo(image: image2))));
 

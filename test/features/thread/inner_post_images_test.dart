@@ -5,9 +5,11 @@ import 'package:provider/provider.dart';
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/core/config/default_config.dart';
+import 'package:tiebanana/core/cache/post_image_provider.dart';
 import 'package:tiebanana/features/settings/state/app_settings.dart';
 import 'package:tiebanana/features/thread/widgets/thread_floor_card.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_theme.dart';
 
@@ -89,15 +91,17 @@ void main() {
     expect(find.byType(ZoomedImgExplorer), findsOneWidget);
   });
 
-  testWidgets('缩略图使用省流地址，加载失败后显示图片占位', (tester) async {
+  testWidgets('缩略图使用省流地址，加载失败后可点击重试', (tester) async {
     Global.setting.pictureLoadSetting = 0;
     await mount(tester, images(1));
-    final image = tester.widget<ExtendedImage>(find.byType(ExtendedImage));
-    expect((image.image as ExtendedNetworkImageProvider).url,
-        'https://example.com/thumb-0.jpg');
-    final fallback = image.loadStateChanged!(_FailedImageState());
+    final image = tester.widget<PostImage>(find.byType(PostImage));
+    expect(image.url, 'https://example.com/thumb-0.jpg');
+    var retried = false;
+    final fallback =
+        image.loadStateChanged(_FailedImageState(), () => retried = true);
     await tester.pumpWidget(MaterialApp(home: fallback));
-    expect(find.text('[图片]'), findsOneWidget);
+    await tester.tap(find.byTooltip('重新加载图片'));
+    expect(retried, isTrue);
   });
 
   testWidgets('文字与图片并存，点击文字仍交给外层楼中楼入口', (tester) async {
@@ -139,9 +143,10 @@ void main() {
 
     final flyingImage = find.byWidgetPredicate((w) =>
         w is ExtendedImage &&
-        w.image is ExtendedNetworkImageProvider &&
-        (w.image as ExtendedNetworkImageProvider).url ==
-            'https://test.invalid/same-display.jpg');
+        w.mode == ExtendedImageMode.gesture &&
+        w.image is PostImageProvider &&
+        (w.image as PostImageProvider).url ==
+            'https://test.invalid/same-thumb.jpg');
     expect(tester.getSize(flyingImage).width,
         allOf(greaterThan(thumbWidth), lessThan(390)));
 

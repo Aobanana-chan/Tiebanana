@@ -1,16 +1,17 @@
 import 'dart:ui' as ui;
 
-import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:tieba_contract/tieba_contract.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/core/config/default_config.dart';
+import 'package:tiebanana/core/cache/post_image_provider.dart';
 import 'package:tiebanana/features/settings/state/app_settings.dart';
 import 'package:tiebanana/features/thread/widgets/thread_first_comment.dart';
 import 'package:tiebanana/features/thread/widgets/thread_floor_card.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
+import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_theme.dart';
 
@@ -40,6 +41,7 @@ void main() {
   Future<void> mountFloor(
     WidgetTester tester, {
     required List<TiebaPostContent> content,
+    List<String>? allImgs,
     double width = 390,
   }) async {
     final imgs = content
@@ -61,7 +63,7 @@ void main() {
                 width: width,
                 child: ThreadFloorComment(
                   author: fakeAuthor(),
-                  allImgs: imgs,
+                  allImgs: allImgs ?? imgs,
                   allOrgImgs: orgImgs,
                   postMain: TiebaThreadPagePost(
                     id: '2',
@@ -94,6 +96,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   }
 
+  testWidgets('楼层没传入全帖图集时，看图仍使用正文中每张图片的省流量地址', (tester) async {
+    const first = 'https://test.invalid/first-thumb.jpg';
+    const second = 'https://test.invalid/second-thumb.jpg';
+    await mountFloor(tester, allImgs: const [], content: [
+      TiebaImageContent(
+          src: first, bigCdnSrc: 'https://test.invalid/first-large.jpg'),
+      TiebaImageContent(
+          src: second, bigCdnSrc: 'https://test.invalid/second-large.jpg'),
+    ]);
+    final thumbnail = find.byType(Thumbnail).last;
+    await tester.ensureVisible(thumbnail);
+    await tester.tap(thumbnail);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final viewer =
+        tester.widget<ZoomedImgExplorer>(find.byType(ZoomedImgExplorer));
+    expect(viewer.imgUrls, [first, second]);
+    expect(viewer.pageController?.initialPage, 1);
+    expect(find.text('2 / 2'), findsOneWidget);
+  });
+
   testWidgets('楼层图片加载前按 bsize 预占位，加载完成后卡片高度不变', (tester) async {
     const url = 'https://test.invalid/floor-portrait.jpg';
     await mountFloor(tester, content: [
@@ -116,9 +140,8 @@ void main() {
     // 将同比例图片注入内存缓存并重建，验证加载完成后尺寸不跳动。
     final image = await makeImage(tester, 90, 160);
     PaintingBinding.instance.imageCache.putIfAbsent(
-      ExtendedNetworkImageProvider(url, cache: true),
-      () =>
-          OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image))),
+      PostImageProvider(url),
+      () => OneFrameImageStreamCompleter(Future.value(ImageInfo(image: image))),
     );
 
     await mountFloor(tester, content: [

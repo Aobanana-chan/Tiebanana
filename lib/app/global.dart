@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kDebugMode, TargetPlatform;
 import 'package:flutter/material.dart';
@@ -43,8 +42,7 @@ class SignEventBus extends ChangeNotifier {
 
 class Global {
   static final loginFailures = LoginFailureController();
-  //网络状态
-  static List<ConnectivityResult> netStatus = [ConnectivityResult.mobile];
+  static final imageNetworkChanges = ValueNotifier(0);
 
   /// 单吧签到结果广播（见 [SignEventBus]）。
   static final SignEventBus signEvents = SignEventBus();

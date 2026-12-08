@@ -11,6 +11,7 @@ import 'package:tiebanana/shared/content/special_span.dart';
 import 'package:tiebanana/shared/content/post_link_span.dart';
 import 'package:tiebanana/shared/content/thread_summary.dart';
 import 'package:tiebanana/shared/media/video_player.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/app/global.dart';
 import 'package:tiebanana/app/navigation/link_router.dart';
 
@@ -19,19 +20,6 @@ import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 
 ///贴吧数据生成Widget工具类
 class TiebaParser {
-  //获取图片的index
-  static int _getImgIndex(String img, List<String> allImgs) {
-    if (allImgs.isEmpty) {
-      return 0;
-    }
-    for (var i = 0; i < allImgs.length; i++) {
-      if (img == allImgs[i]) {
-        return i;
-      }
-    }
-    return 0;
-  }
-
   ///链接 / 话题 / 视频播放链接共用的可点文字 span（无法路由时交给内置浏览器）。
   static TextSpan _buildLinkSpan(BuildContext context, String text, String link,
       {String forumName = ''}) {
@@ -59,6 +47,17 @@ class TiebaParser {
       bool isRecommend = false,
       String forumName = ''}) {
     List<InlineSpan> richText = [];
+    final localImages = allImgs.isEmpty
+        ? (contents ?? const <TiebaPostContent>[])
+            .whereType<TiebaImageContent>()
+            .where((image) => postImageUrl(image).isNotEmpty)
+            .toList()
+        : const <TiebaImageContent>[];
+    final gallery =
+        allImgs.isEmpty ? localImages.map(postImageUrl).toList() : allImgs;
+    final originals = allImgs.isEmpty
+        ? localImages.map((image) => image.originalSrc).toList()
+        : allOrgImgs;
 
     //=======主页推荐贴
     List<Widget> media = <Widget>[];
@@ -71,7 +70,7 @@ class TiebaParser {
     );
     //=======
     int index = 0;
-    int? offset;
+    int galleryStart = 0;
     int mediaNum = 0;
     for (TiebaPostContent elem in contents ?? []) {
       if (elem is TiebaTextContent) //文字内容
@@ -84,19 +83,27 @@ class TiebaParser {
         // 投票阵营徽章由楼层卡在正文上方单独渲染，正文里不重复。
       } else if (elem is TiebaImageContent) {
         //媒体数量限制
-        if (mediaNum >= mediaLimit) {
+        final url = postImageUrl(elem);
+        if (mediaNum >= mediaLimit || url.isEmpty) {
           continue;
         }
+        final found = gallery.indexOf(url, galleryStart);
+        // Compatibility with callers still supplying displaySrc gallery URLs.
+        final galleryIndex =
+            found >= 0 ? found : gallery.indexOf(elem.displaySrc, galleryStart);
+        final initialPage =
+            galleryIndex >= 0 ? galleryIndex : gallery.indexOf(url);
+        if (galleryIndex >= 0) galleryStart = galleryIndex + 1;
+        final controllerPage = initialPage < 0 ? 0 : initialPage;
 
         //图片
         switch (Global.setting.pictureLoadSetting) {
           //智能省流量
           case 0:
-            offset ??= _getImgIndex(elem.displaySrc, allImgs);
             ExtendedPageController controller =
-                ExtendedPageController(initialPage: index + offset);
+                ExtendedPageController(initialPage: controllerPage);
             if (isRecommend) {
-              images.add(elem.displaySrc);
+              images.add(postImageUrl(elem));
               imgsOriginSrc.add(elem.originalSrc);
               animated.add(elem.isAnimated);
             } else {
@@ -104,10 +111,10 @@ class TiebaParser {
                   child: Container(
                     margin: const EdgeInsets.only(top: 3, bottom: 3),
                     child: Thumbnail(
-                      imgs: allImgs,
+                      imgs: gallery,
                       controller: controller,
-                      img: elem.lowFlowSrc,
-                      imgsOriginSrc: allOrgImgs,
+                      img: postImageUrl(elem),
+                      imgsOriginSrc: originals,
                       animated: elem.isAnimated,
                       bsize: elem.bsize,
                       fit: BoxFit.fitWidth,
@@ -115,29 +122,27 @@ class TiebaParser {
                   ),
                   actualText: "#(图片)"));
             }
-            index++;
             mediaNum++;
             break;
           //智能无图
           case 1:
-            offset ??= _getImgIndex(elem.displaySrc, allImgs);
             if (elem.bsizeValue < 0x100000) {
               //小于1mb就加载
               if (isRecommend) {
-                images.add(elem.displaySrc);
+                images.add(postImageUrl(elem));
                 imgsOriginSrc.add(elem.originalSrc);
                 animated.add(elem.isAnimated);
               } else {
                 ExtendedPageController controller =
-                    ExtendedPageController(initialPage: index + offset);
+                    ExtendedPageController(initialPage: controllerPage);
                 richText.add(ExtendedWidgetSpan(
                     child: Container(
                       margin: const EdgeInsets.only(top: 3, bottom: 3),
                       child: Thumbnail(
-                        imgs: allImgs,
+                        imgs: gallery,
                         controller: controller,
-                        img: elem.lowFlowSrc,
-                        imgsOriginSrc: allOrgImgs,
+                        img: postImageUrl(elem),
+                        imgsOriginSrc: originals,
                         animated: elem.isAnimated,
                         bsize: elem.bsize,
                         fit: BoxFit.fitWidth,
@@ -146,17 +151,15 @@ class TiebaParser {
                     actualText: "#(图片)"));
               }
 
-              index++;
               mediaNum++;
             }
             break;
           //始终高质量
           case 2:
-            offset ??= _getImgIndex(elem.displaySrc, allImgs);
             ExtendedPageController controller =
-                ExtendedPageController(initialPage: index + offset);
+                ExtendedPageController(initialPage: controllerPage);
             if (isRecommend) {
-              images.add(elem.displaySrc);
+              images.add(postImageUrl(elem));
               imgsOriginSrc.add(elem.originalSrc);
               animated.add(elem.isAnimated);
             } else {
@@ -164,10 +167,10 @@ class TiebaParser {
                   child: Container(
                     margin: const EdgeInsets.only(top: 3, bottom: 3),
                     child: Thumbnail(
-                      imgs: allImgs,
+                      imgs: gallery,
                       controller: controller,
-                      img: elem.originalSrc,
-                      imgsOriginSrc: allOrgImgs,
+                      img: postImageUrl(elem),
+                      imgsOriginSrc: originals,
                       animated: elem.isAnimated,
                       bsize: elem.bsize,
                       fit: BoxFit.fitWidth,
@@ -176,7 +179,6 @@ class TiebaParser {
                   actualText: "#(图片)"));
             }
 
-            index++;
             mediaNum++;
             break;
 

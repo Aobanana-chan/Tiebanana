@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +9,8 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:tiebanana/core/platform/platform_capabilities.dart';
 import 'package:tiebanana/app/global.dart';
+import 'package:tiebanana/core/cache/post_image_provider.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/theme/tiebanana_seed.dart';
 import 'package:tiebanana/shared/theme/tiebanana_theme.dart';
 import 'package:tiebanana/shared/widgets/windows_right_click_back.dart';
@@ -232,15 +233,15 @@ class _ZoomedImgExplorerState extends State<ZoomedImgExplorer> {
   String? _original(int index) {
     final urls = widget.highQualityUrls;
     if (urls == null || index >= urls.length) return null;
-    final url = urls[index];
+    final url = urls[index]?.trim();
     return url == null || url.isEmpty ? null : url;
   }
 
   String _source(int index) {
     final original = _original(index);
-    final autoOriginal = Global.setting.pictureLoadSetting == 2 ||
-        (Global.setting.pictureLoadSetting == 0 &&
-            !Global.netStatus.contains(ConnectivityResult.mobile));
+    // Opening the viewer in a data-saving mode should reuse the displayed
+    // image. Only an explicit request (or a cached original) upgrades it.
+    final autoOriginal = Global.setting.pictureLoadSetting == 2;
     return original != null &&
             !_failedOriginals.contains(index) &&
             (autoOriginal || _originals.contains(index))
@@ -261,25 +262,24 @@ class _ZoomedImgExplorerState extends State<ZoomedImgExplorer> {
         (widget.imgUrls.isEmpty
             ? null
             : widget.imgUrls[_current] + widget.heroTagSalt);
-    _checkCache();
+    for (var i = 0; i < widget.imgUrls.length; i++) {
+      final url = _original(i);
+      if (url == null || url == widget.imgUrls[i]) continue;
+      if (PaintingBinding.instance.imageCache
+          .statusForKey(PostImageProvider(url))
+          .keepAlive) {
+        _originals.add(i);
+      } else {
+        _checkCachedOriginal(i, url);
+      }
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _revealThumbnail());
   }
 
-  Future<void> _checkCache() async {
-    for (var i = 0; i < widget.imgUrls.length; i++) {
-      final url = _original(i);
-      if (url == null) continue;
-      final file = await getCachedImageFile(url);
-      if (!mounted) return;
-      if (file != null) {
-        final length = await file.length();
-        if (!mounted) return;
-        setState(() {
-          _originals.add(i);
-          _loaded[url] = length;
-        });
-      }
-    }
+  Future<void> _checkCachedOriginal(int index, String url) async {
+    final length = await PostImageProvider(url).cachedLength();
+    if (!mounted || length == null || _original(index) != url) return;
+    setState(() => _originals.add(index));
   }
 
   @override
@@ -753,12 +753,11 @@ class _ZoomedImgExplorerState extends State<ZoomedImgExplorer> {
                                                     ),
                                                     clipBehavior:
                                                         Clip.antiAlias,
-                                                    child:
-                                                        ExtendedImage.network(
+                                                    child: PostImage(
                                                       widget.imgUrls[index],
-                                                      cache: true,
                                                       fit: BoxFit.cover,
-                                                      loadStateChanged: (state) =>
+                                                      loadStateChanged: (state,
+                                                              _) =>
                                                           state.extendedImageLoadState ==
                                                                   LoadState
                                                                       .completed
@@ -884,8 +883,7 @@ class _ExplorerImageState extends State<_ExplorerImage>
         widget.onLoaded(url, bytes);
         // 内存/磁盘命中时没有下载进度，从缓存读取真实文件大小。
         if (bytes == null) {
-          final file = await getCachedImageFile(url);
-          final length = await file?.length();
+          final length = await PostImageProvider(url).cachedLength();
           if (!mounted || widget.url != url || length == null) return;
           widget.onLoaded(url, length);
         }
@@ -946,16 +944,15 @@ class _ExplorerImageState extends State<_ExplorerImage>
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            child: ExtendedImage.network(
+            child: PostImage(
               widget.url,
-              cache: true,
               fit: BoxFit.contain,
               mode: ExtendedImageMode.gesture,
               extendedImageGestureKey: widget.gestureKey,
               handleLoadingProgress: true,
               initGestureConfigHandler: _gestureConfig,
               onDoubleTap: _doubleTap,
-              loadStateChanged: (state) {
+              loadStateChanged: (state, retry) {
                 switch (state.extendedImageLoadState) {
                   case LoadState.completed:
                     _report(state);
@@ -974,7 +971,7 @@ class _ExplorerImageState extends State<_ExplorerImage>
                         TextButton(
                           onPressed: () {
                             _reported = null;
-                            state.reLoadImage();
+                            retry();
                           },
                           child: const Text('重新加载'),
                         ),
@@ -1006,15 +1003,14 @@ class _ExplorerImageState extends State<_ExplorerImage>
         },
       );
 
-  Widget _preview() => ExtendedImage.network(
+  Widget _preview() => PostImage(
         widget.preview,
-        cache: true,
         fit: BoxFit.contain,
         mode: ExtendedImageMode.gesture,
         extendedImageGestureKey: widget.gestureKey,
         initGestureConfigHandler: _gestureConfig,
         onDoubleTap: _doubleTap,
-        loadStateChanged: (state) =>
+        loadStateChanged: (state, _) =>
             state.extendedImageLoadState == LoadState.completed
                 ? null
                 : const SizedBox.shrink(),

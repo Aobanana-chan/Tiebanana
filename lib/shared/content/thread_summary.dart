@@ -8,6 +8,7 @@ import 'package:tiebanana/shared/theme/tiebanana_metrics.dart';
 import 'package:tiebanana/shared/theme/tiebanana_tokens.dart';
 import 'package:tiebanana/shared/media/animated_image_probe.dart';
 import 'package:tiebanana/shared/media/image_load_fade.dart';
+import 'package:tiebanana/shared/media/post_image.dart';
 import 'package:tiebanana/shared/media/img_explorer.dart';
 import 'package:tiebanana/shared/content/tieba_parser.dart';
 import 'package:tiebanana/features/profile/state/profile_events.dart';
@@ -739,7 +740,8 @@ class _ThumbnailState extends State<Thumbnail> {
             onTap: () {
               Navigator.push(context, ImageExplorerRoute(builder: (builder) {
                 return ZoomedImgExplorer(
-                  imgUrls: widget.imgs,
+                  imgUrls: withCurrentImage(
+                      widget.imgs, widget.controller.initialPage, img),
                   highQualityUrls: widget.imgsOriginSrc,
                   pageController: widget.controller,
                   heroTagSalt: heroTagSalt,
@@ -765,20 +767,17 @@ class _ThumbnailState extends State<Thumbnail> {
                                   constraints.maxWidth > 0 &&
                                   widget.fit == BoxFit.fitWidth;
                           final double placeholderRatio =
-                              Thumbnail.aspectRatioOf(widget.bsize) ??
-                                  (16 / 9);
+                              Thumbnail.aspectRatioOf(widget.bsize) ?? (16 / 9);
                           return Container(
                             constraints: constraints,
-                            child: ExtendedImage.network(
-                              widget.img,
+                            child: PostImage(
+                              img,
                               width: preSizeByAspectRatio
                                   ? constraints.maxWidth
                                   : null,
                               fit: widget.fit,
-                              cache: true,
-                              clearMemoryCacheIfFailed: true,
                               // 加载中和加载失败时保持占位尺寸，加载完成后淡入显示，避免卡片跳动或闪现。
-                              loadStateChanged: (ExtendedImageState state) {
+                              loadStateChanged: (state, retry) {
                                 if (state.extendedImageLoadState ==
                                     LoadState.completed) {
                                   _ensureAnimatedProbe();
@@ -818,10 +817,15 @@ class _ThumbnailState extends State<Thumbnail> {
                                       child: ColoredBox(
                                         color: tokens.fill,
                                         child: Center(
-                                          child: Icon(
-                                            Icons.image_not_supported_outlined,
-                                            size: 20,
-                                            color: tokens.textTertiary,
+                                          child: IconButton(
+                                            tooltip: '重新加载图片',
+                                            onPressed: retry,
+                                            icon: Icon(
+                                              Icons
+                                                  .image_not_supported_outlined,
+                                              size: 20,
+                                              color: tokens.textTertiary,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -831,10 +835,14 @@ class _ThumbnailState extends State<Thumbnail> {
                                     constraints: constraints,
                                     alignment: Alignment.center,
                                     color: tokens.fill,
-                                    child: Icon(
-                                      Icons.image_not_supported_outlined,
-                                      size: 20,
-                                      color: tokens.textTertiary,
+                                    child: IconButton(
+                                      tooltip: '重新加载图片',
+                                      onPressed: retry,
+                                      icon: Icon(
+                                        Icons.image_not_supported_outlined,
+                                        size: 20,
+                                        color: tokens.textTertiary,
+                                      ),
                                     ),
                                   );
                                 }
